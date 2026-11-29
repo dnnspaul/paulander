@@ -24,9 +24,9 @@ FONT_BOLD = "DejaVuSansMono-Bold.ttf"
 SMALL_PX = 18                 # ~ FreeMono 9pt: 10.8 px advance (sketch assumes 11)
 LARGE_PX = 23                 # ~ FreeMonoBold 12pt: 13.9 px advance (sketch assumes 14)
 MARGIN = 30
-RULE_Y = 755                   # footer rule
-OVERFLOW_GAP = 21              # baseline of the "+ N weitere..." line below the last row
-OVERFLOW_LIMIT = RULE_Y - 7    # that baseline must stay above this
+RULE_Y = 755                  # footer rule
+OVERFLOW_GAP = 21             # baseline of the "+ N weitere..." line below the last row
+OVERFLOW_LIMIT = RULE_Y - 7   # that baseline must stay above this
 CARD_Y, CARD_W, CARD_H = 65, 126, 138     # weather cards: title, icon, temperature, label
 BLACK, WHITE = 0, 255
 LABEL_PAD, LABEL_MIN_PX = 6, 12           # card label: side padding, smallest font size
@@ -332,7 +332,7 @@ def render_bw_image(weather: Optional[Dict[str, Any]], events: Optional[List[Dic
     # 4. Events
     draw.text((MARGIN, bar_y + 65), "TERMINE", font=large_bold, fill=BLACK, anchor="ls")
     y = bar_y + 90
-    bottom = H - 60
+    bottom = RULE_Y - 15
     valid_events = [e for e in events if e.get('start') is not None and _clean(e.get('title'))]
     if calendar_error:
         draw.rectangle(_box(MARGIN, y, 420, 60), outline=BLACK, width=2)
