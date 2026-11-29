@@ -6,13 +6,14 @@ from typing import Dict, Any, List, Optional
 from io import BytesIO
 from google import genai
 from google.genai import types
+from google.genai import errors as genai_errors
 import tempfile
 import threading
 import time
 import random
 import re
 import pytz
-import httpx2 as httpx  # google-genai 3 raises httpx2 errors (httpx is no longer installed)
+import httpx2 as httpx  # google-genai 3 uses httpx2 for transport errors; httpx2 keeps the httpx names
 from src.services.config_service import ConfigService
 from src.services.weather_service import WeatherService
 from src.services.calendar_service import CalendarService, CalendarError, CalendarNotConfigured
@@ -438,6 +439,9 @@ class DisplayService:
                 # Extract and process the generated image
                 for i, part in enumerate(candidate.content.parts):
                     print(f"Processing part {i+1}: type={type(part)}")
+                    if getattr(part, 'thought', None):
+                        # interim thought parts (text or image) are never the final image
+                        continue
                     if hasattr(part, 'inline_data') and part.inline_data is not None:
                         print(f"✓ Found inline image data in part {i+1}")
                         print(f"Image data size: {len(part.inline_data.data)} bytes")
@@ -469,7 +473,7 @@ class DisplayService:
                     else:
                         print(f"Part {i+1} has no inline_data or inline_data is None")
                         if hasattr(part, 'text'):
-                            print(f"Part {i+1} contains text: {part.text[:100]}...")
+                            print(f"Part {i+1} contains text: {(part.text or '')[:100]}...")
             else:
                 print(f"✗ No candidates found in response")
             
@@ -688,7 +692,8 @@ class DisplayService:
     
     def _retry_gemini_api_call(self, func, *args, max_retries=3, initial_delay=1.0, **kwargs):
         """
-        Retry Gemini API calls with exponential backoff for timeout exceptions
+        Retry Gemini API calls with exponential backoff on timeouts, transport errors and
+        transient API status codes (408/429/5xx)
         
         Args:
             func: The function to call
@@ -711,7 +716,7 @@ class DisplayService:
                 print(f"Gemini API call attempt {attempt + 1}/{max_retries + 1}")
                 return func(*args, **kwargs)
                 
-            except (httpx.ConnectTimeout, httpx.ReadTimeout, httpx.TimeoutException) as e:
+            except httpx.TimeoutException as e:
                 last_exception = e
                 if attempt < max_retries:
                     print(f"✗ Gemini API timeout (attempt {attempt + 1}): {type(e).__name__}: {e}")
@@ -733,6 +738,25 @@ class DisplayService:
                     print(f"✗ Gemini API HTTP error after {max_retries + 1} attempts: {type(e).__name__}: {e}")
                     raise e
                     
+            except genai_errors.APIError as e:
+                # google-genai raises APIError (not httpx HTTPStatusError) for HTTP error responses.
+                # Log code and type here; the caller's handler logs the full error.
+                last_exception = e
+                if e.code in (408, 429, 500, 502, 503, 504):
+                    if attempt < max_retries:
+                        # quota windows and overload outlast a few seconds; this is a daily job
+                        delay = max(delay, 10.0)
+                        print(f"✗ Gemini API error (attempt {attempt + 1}): {type(e).__name__} code={e.code}")
+                        print(f"Retrying in {delay:.1f} seconds...")
+                        time.sleep(delay)
+                        delay *= 2  # Exponential backoff
+                    else:
+                        print(f"✗ Gemini API error after {max_retries + 1} attempts: {type(e).__name__} code={e.code}")
+                        raise e
+                else:
+                    print(f"✗ Gemini API non-retryable error: {type(e).__name__} code={e.code}")
+                    raise e
+
             except Exception as e:
                 # For non-timeout/non-HTTP errors, don't retry
                 print(f"✗ Gemini API non-retryable error: {type(e).__name__}: {e}")
