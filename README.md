@@ -93,7 +93,7 @@ Wire both displays as described in [Wiring](#wiring).
 First install the required system packages:
 ```bash
 sudo apt-get update
-sudo apt-get install python3-pip python3-pil python3-numpy
+sudo apt-get install git curl
 sudo raspi-config nonint do_spi 0  # Enable SPI interface
 # uv, installed for root so it lands in /root/.local/bin
 sudo -i sh -c 'curl -LsSf https://astral.sh/uv/install.sh | sh'
@@ -108,11 +108,12 @@ from here on from a root shell (`sudo -i`, then `cd /root/paulander`) and call u
 its full path.
 
 ```bash
-# Initialize git submodules (required for Waveshare e-paper library)
-git submodule update --init --recursive
+# Clone with the Waveshare e-paper library submodule (skip if already cloned)
+git clone --recurse-submodules https://github.com/dnnspaul/paulander.git /root/paulander
+cd /root/paulander
 
-# Install dependencies (including Raspberry Pi GPIO support)
-/root/.local/bin/uv sync --extra rpi
+# Install the locked dependencies (including Raspberry Pi GPIO support)
+/root/.local/bin/uv sync --locked --extra rpi
 
 # Copy environment file and configure
 cp .env.example .env
@@ -122,20 +123,34 @@ cp .env.example .env
 /root/.local/bin/uv run python run.py
 ```
 
+### Run as a service
+
+To start the app at boot and restart it after a crash, install the unit file from
+`deploy/paulander.service` (it assumes the checkout in `/root/paulander` and uv in
+`/root/.local/bin`):
+
+```bash
+cp deploy/paulander.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now paulander
+```
+
 ### Updating
 
 On a device that is already running (from a root shell, as above):
 
 ```bash
-systemctl stop paulander      # use the name of your service
-rm -f uv.lock                      # an old, untracked uv.lock blocks the pull
-git pull
-/root/.local/bin/uv sync --extra rpi
+systemctl stop paulander
+git ls-files --error-unmatch uv.lock >/dev/null 2>&1 || rm -f uv.lock   # only an old, untracked uv.lock blocks the pull
+git pull --recurse-submodules
+/root/.local/bin/uv sync --locked --extra rpi
 systemctl start paulander
 ```
 
-`uv run` syncs the environment to the committed `uv.lock` on its own, so the locked
-versions are installed at the next start even without the manual `uv sync`.
+The `rm` line only matters once, if you installed before `uv.lock` was committed; it
+never touches the tracked file. `uv run` syncs the environment to the committed
+`uv.lock` on its own, so the locked versions are installed at the next start even
+without the manual `uv sync`.
 
 ## Configuration
 

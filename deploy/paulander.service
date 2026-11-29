@@ -1,0 +1,16 @@
+[Unit]
+Description=Paulander e-paper display
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/root/paulander
+Environment=FLASK_ENV=production
+ExecStart=/root/.local/bin/uv run python run.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
