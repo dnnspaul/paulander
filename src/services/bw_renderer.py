@@ -355,7 +355,7 @@ def render_bw_image(weather: Optional[Dict[str, Any]], events: Optional[List[Dic
             draw.text((W // 2, y + 48), f"Letzter Versuch {attempt}", font=small, fill=BLACK, anchor="ms")
     elif not valid_events:
         draw.rectangle(_box(MARGIN, y, 420, 40), outline=BLACK)
-        draw.text((W // 2, y + 25), "Keine Termine heute", font=small, fill=BLACK, anchor="ms")
+        draw.text((W // 2, y + 25), "Keine anstehenden Termine", font=small, fill=BLACK, anchor="ms")
     else:
         today = now_local.date()
         last_date: Optional[date] = None
@@ -466,6 +466,8 @@ def sample_data(now: datetime) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
         timed(d2, 10, 0, "Zahnarzt", "Praxis am Markt"),
         timed(d2, 15, 0, "Kaffee"),
         timed(d3, 11, 0, "Fahrradwerkstatt"),
+        timed(today + timedelta(days=7), 20, 0, "Kino", "Zentrum"),
+        all_day(today + timedelta(days=12), "Urlaub"),
         timed(next_year, 12, 0, "Jahrestermin"),
     ]
     return weather, events

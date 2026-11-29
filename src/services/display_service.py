@@ -22,6 +22,10 @@ from src.services.bw_renderer import render_bw_image, to_panel_image
 
 BW_PREVIEW_FILE = 'bw_display.png'
 
+# How far ahead the B/W panel looks for events. Wider than the web UI's list (7 days) on
+# purpose: the panel shows what fits and counts the rest as "+ N weitere...".
+BW_CALENDAR_DAYS_AHEAD = 14
+
 # One in-flight refresh per panel type, shared by the API and scheduler instances: a second
 # Gemini generation on a small device costs money and memory and gains nothing.
 _REFRESH_GUARDS = {'color': threading.Lock(), 'bw': threading.Lock()}
@@ -295,9 +299,7 @@ class DisplayService:
         self.calendar_attempt = int(time.time())
         cached = []
         try:
-            # Look two weeks ahead so the panel fills up; the renderer shows what fits and
-            # counts the rest as "+ N weitere..."
-            events = self.calendar_service.get_upcoming_events(days_ahead=14)
+            events = self.calendar_service.get_upcoming_events(days_ahead=BW_CALENDAR_DAYS_AHEAD)
             for event in events or []:
                 event_start = event.get('start')
                 title = event.get('title', '')
