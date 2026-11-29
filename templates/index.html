@@ -131,9 +131,9 @@
                     </div>
                 </div>
             </div>
-            <div v-else-if="events && events.length === 0 && eventsError" class="text-center text-red-600 py-4">
-                <span v-if="eventsError === 'not_configured'">Calendar not set up - configure it below</span>
-                <span v-else>Calendar unreachable</span>
+            <div v-else-if="events && events.length === 0 && eventsError" class="text-center text-gray-600 py-4">
+                <span v-if="eventsError === 'not_configured'">Calendar not set up - <a href="/config" class="underline">configure it in Settings</a></span>
+                <span v-else class="text-red-600">Calendar unreachable</span>
             </div>
             <div v-else-if="events && events.length === 0" class="text-center text-gray-500 py-4">
                 No upcoming events found
