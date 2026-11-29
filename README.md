@@ -213,7 +213,8 @@ echo "Upgrade failed - paulander is stopped, see the note below"
 
 If it fails, do not run it again right away. Go back to the old version by hand
 first; once the cause is fixed, you can run the block again. The same steps also
-take you back after a successful upgrade, as long as no normal update has run since:
+take you back after a successful upgrade, as long as the normal update block has not
+been run since (not even a failed attempt, which already overwrites the saved state):
 
 1. `cd /root/paulander`
 2. `systemctl stop paulander` (harmless when it is already stopped)
@@ -228,7 +229,7 @@ take you back after a successful upgrade, as long as no normal update has run si
 9. `systemctl start paulander`
 
 After a successful upgrade the normal update block above applies for the next update.
-Until that update has run, the saved rollback target is the pre-upgrade commit, which
+Until that update has been attempted, the saved rollback target is the pre-upgrade commit, which
 has no lock file, so use the steps above instead of the rollback block. After the
 first successful normal update you can delete `/root/uv.lock.pre-update`; keep
 `/root/paulander.service.pre-update`, because the update block reuses it as its
