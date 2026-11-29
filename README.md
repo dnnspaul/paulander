@@ -94,41 +94,44 @@ First install the required system packages:
 ```bash
 sudo apt-get update
 sudo apt-get install python3-pip python3-pil python3-numpy
-sudo pip install uv
 sudo raspi-config nonint do_spi 0  # Enable SPI interface
+# uv, installed for root so it lands in /root/.local/bin
+sudo -i sh -c 'curl -LsSf https://astral.sh/uv/install.sh | sh'
 ```
 Then enable SPI1 as described in [Enable SPI0 and SPI1](#enable-spi0-and-spi1).
 
 ### Using uv (recommended)
+
+On the device the checkout lives in root's home, the service runs as root and uv is
+installed for root only (`/root/.local/bin/uv`, not on sudo's PATH). Run the commands
+from here on from a root shell (`sudo -i`, then `cd /root/paulander`) and call uv by
+its full path.
+
 ```bash
 # Initialize git submodules (required for Waveshare e-paper library)
 git submodule update --init --recursive
 
 # Install dependencies (including Raspberry Pi GPIO support)
-sudo /root/.local/bin/uv sync --extra rpi
+/root/.local/bin/uv sync --extra rpi
 
 # Copy environment file and configure
 cp .env.example .env
 # Edit .env with your API keys
 
 # Run the application
-sudo /root/.local/bin/uv run python run.py
+/root/.local/bin/uv run python run.py
 ```
-
-On the device the checkout lives in root's home, the service runs as root and uv is
-installed for root only (`/root/.local/bin/uv`, not on sudo's PATH), so the uv commands
-below run through `sudo /root/.local/bin/uv`.
 
 ### Updating
 
-On a device that is already running:
+On a device that is already running (from a root shell, as above):
 
 ```bash
-sudo systemctl stop paulander      # use the name of your service
+systemctl stop paulander      # use the name of your service
 rm -f uv.lock                      # an old, untracked uv.lock blocks the pull
 git pull
-sudo /root/.local/bin/uv sync --extra rpi
-sudo systemctl start paulander
+/root/.local/bin/uv sync --extra rpi
+systemctl start paulander
 ```
 
 `uv run` syncs the environment to the committed `uv.lock` on its own, so the locked
@@ -165,11 +168,11 @@ For production use on Raspberry Pi, set `FLASK_ENV=production` in your `.env` fi
 
 ## Hardware test
 
-With the service stopped, run on the Pi from the repo root:
+With the service stopped, run on the Pi from a root shell in the repo root:
 
 ```bash
-sudo /root/.local/bin/uv run python scripts/dual_display_test.py both    # test pattern on both displays
-sudo /root/.local/bin/uv run python scripts/dual_display_test.py layout  # B/W layout with sample data
+/root/.local/bin/uv run python scripts/dual_display_test.py both    # test pattern on both displays
+/root/.local/bin/uv run python scripts/dual_display_test.py layout  # B/W layout with sample data
 ```
 
 To look at the B/W layout without hardware: `uv run python -m src.services.bw_renderer`
