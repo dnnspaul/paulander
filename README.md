@@ -120,7 +120,7 @@ cp .env.example .env
 # Edit .env with your API keys
 
 # Run the application
-/root/.local/bin/uv run python run.py
+/root/.local/bin/uv run --frozen --extra rpi python run.py
 ```
 
 ### Run as a service
@@ -142,13 +142,15 @@ On a device that is already running (from a root shell, as above):
 ```bash
 cd /root/paulander && ( set -e
 systemctl stop paulander
+git rev-parse HEAD > /root/paulander.prev-commit   # rollback target
+[ ! -e /etc/systemd/system/paulander.service ] || cp /etc/systemd/system/paulander.service /root/paulander.service.pre-update
 git ls-files --error-unmatch uv.lock >/dev/null 2>&1 || { [ ! -e uv.lock ] || mv uv.lock uv.lock.pre-update; }   # only an old, untracked uv.lock blocks the pull
 git pull --recurse-submodules
 /root/.local/bin/uv sync --locked --extra rpi
 cp deploy/paulander.service /etc/systemd/system/
 systemctl daemon-reload
 systemctl start paulander
-)
+) || echo "Update failed - paulander is stopped, see 'If the update fails'"
 ```
 
 The block stops at the first error and leaves the service stopped, so a failed pull
@@ -162,17 +164,25 @@ Raspberry Pi GPIO packages installed.
 
 The service is only stopped, so after fixing the cause (for example local edits that
 block `git pull`, or a dropped connection during the sync) run the block again. To go
-back to the previous version instead:
+back to the previous version instead (the update block saved its commit, the old
+`uv.lock` and the old unit file):
 
 ```bash
 cd /root/paulander
-git checkout <previous-commit> && git submodule update --init
-/root/.local/bin/uv sync --locked --extra rpi
+systemctl stop paulander
+git checkout "$(cat /root/paulander.prev-commit)" && git submodule update --init
+[ ! -e uv.lock.pre-update ] || mv uv.lock.pre-update uv.lock
+[ ! -e /root/paulander.service.pre-update ] || cp /root/paulander.service.pre-update /etc/systemd/system/paulander.service
+systemctl daemon-reload
+/root/.local/bin/uv sync --extra rpi
 systemctl start paulander
 ```
 
-If the old version has an older unit file, copy that one back from the same commit
-(`cp deploy/paulander.service /etc/systemd/system/ && systemctl daemon-reload`).
+The sync deliberately has no `--locked`: an older version may not track a `uv.lock`
+at all (and then has no `deploy/` unit file either, which is why the unit is restored
+from the backup); with a tracked lock it still installs exactly what the lock says.
+This leaves the checkout on a detached commit, so run `git checkout main` before the
+next update, otherwise `git pull` fails.
 
 ## Configuration
 
@@ -208,11 +218,11 @@ For production use on Raspberry Pi, the systemd unit sets `FLASK_ENV=production`
 With the service stopped, run on the Pi from a root shell in the repo root:
 
 ```bash
-/root/.local/bin/uv run python scripts/dual_display_test.py both    # test pattern on both displays
-/root/.local/bin/uv run python scripts/dual_display_test.py layout  # B/W layout with sample data
+/root/.local/bin/uv run --frozen --extra rpi python scripts/dual_display_test.py both    # test pattern on both displays
+/root/.local/bin/uv run --frozen --extra rpi python scripts/dual_display_test.py layout  # B/W layout with sample data
 ```
 
-To look at the B/W layout without hardware: `uv run python -m src.services.bw_renderer`
+To look at the B/W layout without hardware: `uv run --frozen --extra rpi python -m src.services.bw_renderer`
 writes `bw_sample.png`, `bw_sample-empty.png`, `bw_sample-panel.png` and
 `bw_sample_calendar_error.png`.
 The extra sample `bw_sample_icons.png` shows every weather icon once.

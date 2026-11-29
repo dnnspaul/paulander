@@ -325,16 +325,18 @@ def render_bw_image(weather: Optional[Dict[str, Any]], events: Optional[List[Dic
     bar_x, bar_y, bar_w, bar_h = MARGIN, CARD_Y + CARD_H + 10, 420, 25
     draw.rectangle(_box(bar_x, bar_y, bar_w, bar_h), outline=BLACK)
     base = bar_y + 18
-    humidity = int(weather.get('humidity') or 0)
-    if humidity > 0:
-        draw.text((40, base), f"F:{humidity}%", font=small, fill=BLACK, anchor="ls")
-    wind = float(weather.get('wind_speed') or 0)
-    if wind > 0:
-        draw.text((110, base), f"W:{wind:.1f}m/s", font=small, fill=BLACK, anchor="ls")
-    ts = int(weather.get('timestamp') or now.timestamp())
-    minutes = max(0, (int(now.timestamp()) - ts) // 60)
-    age = f"vor {minutes}m" if minutes < 60 else f"vor {minutes // 60}h"
-    if not no_weather:
+    if no_weather:
+        draw.text((bar_x + bar_w // 2, base), "Wetter nicht erreichbar", font=small, fill=BLACK, anchor="ms")
+    else:
+        humidity = int(weather.get('humidity') or 0)
+        if humidity > 0:
+            draw.text((40, base), f"F:{humidity}%", font=small, fill=BLACK, anchor="ls")
+        wind = float(weather.get('wind_speed') or 0)
+        if wind > 0:
+            draw.text((110, base), f"W:{wind:.1f}m/s", font=small, fill=BLACK, anchor="ls")
+        ts = int(weather.get('timestamp') or now.timestamp())
+        minutes = max(0, (int(now.timestamp()) - ts) // 60)
+        age = f"vor {minutes}m" if minutes < 60 else f"vor {minutes // 60}h"
         draw.text((bar_x + bar_w - 100, base), age, font=small, fill=BLACK, anchor="ls")
 
     # 4. Events
@@ -404,7 +406,7 @@ def render_bw_image(weather: Optional[Dict[str, Any]], events: Optional[List[Dic
     draw.line((MARGIN, RULE_Y, W - MARGIN, RULE_Y), fill=BLACK)
     draw.text((MARGIN, footer_y), "PAULANDER", font=small, fill=BLACK, anchor="ls")
     if calendar_error != 'unreachable':   # the notice already shows the time of the last attempt
-        hhmm = datetime.fromtimestamp(ts, DISPLAY_TZ).strftime("%H:%M")
+        hhmm = now_local.strftime("%H:%M")
         draw.text((W // 2, footer_y), f"Update:{hhmm}", font=small, fill=BLACK, anchor="ms")
     draw.text((430, footer_y), "<3", font=small, fill=BLACK, anchor="ls")
 

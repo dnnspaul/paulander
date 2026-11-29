@@ -4,7 +4,7 @@ from apscheduler.triggers.interval import IntervalTrigger
 from datetime import datetime, timedelta
 import threading
 from src.services.config_service import ConfigService
-from src.services.display_service import DisplayService
+from src.services.display_service import DisplayService, RefreshAlreadyRunning
 
 class SchedulerService:
     def __init__(self):
@@ -92,7 +92,7 @@ class SchedulerService:
             id='initial_bw_refresh',
             name='Initial B&W Display Refresh',
             replace_existing=True,
-            misfire_grace_time=300,
+            misfire_grace_time=None,  # run however late: without an RTC the clock may jump by hours
             coalesce=True
         )
         
@@ -105,7 +105,7 @@ class SchedulerService:
             id='initial_color_refresh',
             name='Initial Color Display Refresh',
             replace_existing=True,
-            misfire_grace_time=300,
+            misfire_grace_time=None,  # run however late: without an RTC the clock may jump by hours
             coalesce=True
         )
         
@@ -136,6 +136,8 @@ class SchedulerService:
             print(f"[{datetime.now()}] Refreshing B&W display...")
             self.display_service.update_bw_display()
             print("B&W display refresh completed")
+        except RefreshAlreadyRunning:
+            print("B&W display refresh already running, skipped")
         except Exception as e:
             print(f"B&W display refresh failed: {e}")
     
@@ -145,6 +147,8 @@ class SchedulerService:
             print(f"[{datetime.now()}] Refreshing color display...")
             self.display_service.update_color_display()
             print("Color display refresh completed")
+        except RefreshAlreadyRunning:
+            print("Color display refresh already running, skipped")
         except Exception as e:
             print(f"Color display refresh failed: {e}")
     

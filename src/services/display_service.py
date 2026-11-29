@@ -26,6 +26,10 @@ BW_PREVIEW_FILE = 'bw_display.png'
 # Gemini generation on a small device costs money and memory and gains nothing.
 _REFRESH_GUARDS = {'color': threading.Lock(), 'bw': threading.Lock()}
 
+
+class RefreshAlreadyRunning(Exception):
+    """Raised by update_*_display when a refresh of that panel type is already in flight"""
+
 class DisplayService:
     def __init__(self):
         self.config_service = ConfigService()
@@ -103,24 +107,29 @@ class DisplayService:
                                     ('bw', 'B&W', self.update_bw_display)):
             if display_type not in (kind, 'both'):
                 continue
-            if not _REFRESH_GUARDS[kind].acquire(blocking=False):
-                result['success'] = False
-                result['already_running'] = True
-                result['messages'].append(f'{label} display refresh already running')
-                continue
             try:
                 update()
                 result['messages'].append(f'{label} display refreshed successfully')
+            except RefreshAlreadyRunning:
+                result['success'] = False
+                result['already_running'] = True
+                result['messages'].append(f'{label} display refresh already running')
             except Exception as e:
                 result['success'] = False
                 result['messages'].append(f'{label} display refresh failed: {str(e)}')
-            finally:
-                _REFRESH_GUARDS[kind].release()
         
         return result
     
     def update_color_display(self):
-        """Update the color e-ink display with AI-generated image"""
+        """Update the color e-ink display with AI-generated image (one at a time, see RefreshAlreadyRunning)"""
+        if not _REFRESH_GUARDS['color'].acquire(blocking=False):
+            raise RefreshAlreadyRunning('color')
+        try:
+            self._update_color_display()
+        finally:
+            _REFRESH_GUARDS['color'].release()
+    
+    def _update_color_display(self):
         try:
             print("=== Starting color display update ===")
             
@@ -162,7 +171,15 @@ class DisplayService:
             raise Exception(f"Color display update failed: {str(e)}")
     
     def update_bw_display(self):
-        """Render weather and calendar with Pillow and refresh the B&W panel"""
+        """Render weather and calendar with Pillow and refresh the B&W panel (one at a time)"""
+        if not _REFRESH_GUARDS['bw'].acquire(blocking=False):
+            raise RefreshAlreadyRunning('bw')
+        try:
+            self._update_bw_display()
+        finally:
+            _REFRESH_GUARDS['bw'].release()
+    
+    def _update_bw_display(self):
         try:
             print("=== Starting B&W display update ===")
             
@@ -220,8 +237,7 @@ class DisplayService:
             print("Fetching current weather details for modern display...")
             current_weather = self.weather_service.get_current_weather()
             
-            if (weather.get('error') or current_weather.get('error')
-                    or not weather.get('location') or weather.get('location') == 'Unknown'):
+            if weather.get('error') or current_weather.get('error'):
                 # the weather service returns a zero-filled dict instead of raising: never cache
                 # that as fresh data, keep the previous cache (and its timestamp) if there is one
                 raise RuntimeError("weather service returned an error result")
