@@ -7,7 +7,9 @@ Wants=network-online.target
 Type=simple
 User=root
 WorkingDirectory=/root/paulander
+Environment=PYTHONUNBUFFERED=1
 Environment=FLASK_ENV=production
+SyslogIdentifier=paulander
 ExecStart=/root/.local/bin/uv run python run.py
 Restart=always
 RestartSec=10

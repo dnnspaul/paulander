@@ -104,8 +104,8 @@ Then enable SPI1 as described in [Enable SPI0 and SPI1](#enable-spi0-and-spi1).
 
 On the device the checkout lives in root's home, the service runs as root and uv is
 installed for root only (`/root/.local/bin/uv`, not on sudo's PATH). Run the commands
-from here on from a root shell (`sudo -i`, then `cd /root/paulander`) and call uv by
-its full path.
+from here on from a root shell (`sudo -i`) and call uv by its full path; the first
+block clones into `/root/paulander`.
 
 ```bash
 # Clone with the Waveshare e-paper library submodule (skip if already cloned)
@@ -143,6 +143,8 @@ On a device that is already running (from a root shell, as above):
 systemctl stop paulander
 git ls-files --error-unmatch uv.lock >/dev/null 2>&1 || rm -f uv.lock   # only an old, untracked uv.lock blocks the pull
 git pull --recurse-submodules
+cp deploy/paulander.service /etc/systemd/system/
+systemctl daemon-reload
 /root/.local/bin/uv sync --locked --extra rpi
 systemctl start paulander
 ```
@@ -179,7 +181,7 @@ without the manual `uv sync`.
 
 ## Production Deployment
 
-For production use on Raspberry Pi, set `FLASK_ENV=production` in your `.env` file to disable debug mode and auto-reload, which can interfere with GPIO hardware initialization.
+For production use on Raspberry Pi, the systemd unit sets `FLASK_ENV=production`, which overrides `.env`; the `.env` value only applies when you start `run.py` by hand. Production mode disables debug mode and auto-reload, which can interfere with GPIO hardware initialization.
 
 ## Hardware test
 
