@@ -8,7 +8,6 @@ waveshare-epaper/**
 
 # runtime output written to the working directory
 /*.png
-/*.png.tmp
 /*.png.*.tmp
 /last_refresh_*.txt
 /.lgd-nfy*

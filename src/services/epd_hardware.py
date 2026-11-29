@@ -294,7 +294,7 @@ def panel_status(kind: str) -> str:
     # read-only: hardware construction is left to the refresh path
     panel = _PANELS.get(kind)
     if panel is None:
-        return 'unavailable'
+        return 'error' if kind in _PANEL_ERRORS else 'unavailable'
     if panel.last_error:
         return 'error'
     return 'active'
