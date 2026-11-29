@@ -13,6 +13,8 @@ SyslogIdentifier=paulander
 ExecStart=/root/.local/bin/uv run --frozen --extra rpi python run.py
 Restart=always
 RestartSec=10
+# uv run exits 128+15=143 when its child dies from SIGTERM; a normal stop is not a failure
+SuccessExitStatus=143
 
 [Install]
 WantedBy=multi-user.target
