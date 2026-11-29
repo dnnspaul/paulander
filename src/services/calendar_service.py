@@ -98,6 +98,8 @@ class CalendarService:
             
             event_list = []
             failed_calendars = 0
+            parse_failures: Dict[str, int] = {}  # exception type name -> count, never event content
+            returned_events = 0
             
             for calendar in calendars:
                 try:
@@ -113,17 +115,26 @@ class CalendarService:
                     continue
                 
                 for event in events:
+                    returned_events += 1
                     try:
                         event_data = self._parse_event_ical(event)
                         if event_data and event_data['start']:
                             event_list.append(event_data)
-                    except Exception:
-                        continue
+                    except Exception as parse_error:
+                        name = type(parse_error).__name__
+                        parse_failures[name] = parse_failures.get(name, 0) + 1
             
             if failed_calendars == len(calendars):
                 raise CalendarError("every calendar search failed")
             if failed_calendars:
                 print(f"✗ {failed_calendars}/{len(calendars)} calendars failed")
+            
+            if parse_failures:
+                summary = ", ".join(f"{name} x{count}" for name, count in sorted(parse_failures.items()))
+                print(f"✗ {sum(parse_failures.values())}/{returned_events} events could not be parsed ({summary})")
+                if not event_list:
+                    # the server returned events but none could be read: not an empty calendar
+                    raise CalendarError("no returned event could be parsed")
             
             # Sort by start time
             event_list.sort(key=lambda x: x['start'])
