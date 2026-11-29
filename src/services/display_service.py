@@ -4,32 +4,21 @@ import numpy as np
 from datetime import datetime
 from typing import Dict, Any, List, Optional
 from io import BytesIO
-import json
 from google import genai
 from google.genai import types
-import struct
 import time
 import random
 import re
 import pytz
-import hashlib
 import httpx
 from src.services.config_service import ConfigService
 from src.services.weather_service import WeatherService
 from src.services.calendar_service import CalendarService
 from src.services.weather_translations import translate_weather_description, translate_ui_text
-from src.services.epd_hardware import get_panel, mock_mode, panel_status
+from src.services.epd_hardware import get_panel, panel_status
+from src.services.bw_renderer import render_bw_image, to_panel_image
 
-# I2C configuration
-ESP32_I2C_ADDRESS = 0x42
-I2C_BUS = 1  # RPi I2C bus number
-
-# Try to import I2C libraries
-try:
-    import smbus2
-    I2C_AVAILABLE = True
-except ImportError:
-    I2C_AVAILABLE = False
+BW_PREVIEW_FILE = 'bw_display.png'
 
 class DisplayService:
     def __init__(self):
@@ -40,50 +29,20 @@ class DisplayService:
         # Display dimensions
         self.COLOR_WIDTH = 800
         self.COLOR_HEIGHT = 480
-        self.BW_WIDTH = 800  # These will be sent to ESP32 via I2C
-        self.BW_HEIGHT = 480
-        
-        # I2C communication
-        self.i2c_bus = None
-        self.i2c_initialized = False
         
         # Data caching for B&W display
         self.cached_weather_data = None
         self.cached_calendar_data = None
         self.last_api_fetch = 0
-        self.last_i2c_send = 0
-        self.API_CACHE_DURATION = 1800  # 30 minutes in seconds
-        self.I2C_SEND_INTERVAL = 30     # 30 seconds
+        self.API_CACHE_DURATION = 1500  # 25 min: every :00/:30 run fetches fresh data
         
         # Don't load the display module during init - wait until actually needed
         print("Display service initialized (hardware will be loaded on first use)")
     
-    def _ensure_i2c_initialized(self):
-        """Ensure I2C bus is initialized for ESP32 communication"""
-        if self.i2c_initialized:
-            return True
-        
-        if not I2C_AVAILABLE:
-            print("✗ smbus2 not available, I2C communication will be mocked")
-            return False
-        
-        if mock_mode():
-            print("✗ FORCE_MOCK_DISPLAY enabled, I2C communication will be mocked")
-            return False
-        
-        try:
-            self.i2c_bus = smbus2.SMBus(I2C_BUS)
-            self.i2c_initialized = True
-            print(f"✓ I2C bus {I2C_BUS} initialized for ESP32 communication")
-            return True
-        except Exception as e:
-            print(f"✗ Failed to initialize I2C: {e}")
-            return False
-
     def get_status(self) -> Dict[str, str]:
         """Get display status"""
         color_status = panel_status('color')
-        bw_status = "active"  # Assume ESP32 connection is always available
+        bw_status = panel_status('bw')
         
         return {
             'color': color_status,
@@ -93,15 +52,19 @@ class DisplayService:
         }
     
     def get_output_image_path(self, display_type: str) -> Optional[str]:
-        """Return the absolute path to the latest rendered color image.
+        """Return the absolute path to the latest rendered image.
 
         'color' -> the dithered AI image sent to the color panel.
+        'bw' -> the portrait preview of the B&W layout.
         Returns None for any other type, or if no image has been rendered yet.
-        (The B&W panel is rendered by the ESP32, so there is no Pi-side image.)
         """
-        if display_type != 'color':
+        if display_type == 'color':
+            filename = 'debug_generated_image.png'
+        elif display_type == 'bw':
+            filename = BW_PREVIEW_FILE
+        else:
             return None
-        path = os.path.abspath('debug_generated_image.png')
+        path = os.path.abspath(filename)
         return path if os.path.exists(path) else None
 
     def _get_last_refresh_time(self, display_type: str) -> str:
@@ -189,11 +152,10 @@ class DisplayService:
             raise Exception(f"Color display update failed: {str(e)}")
     
     def update_bw_display(self):
-        """Update the B&W display via ESP32 with weather and calendar info"""
+        """Render weather and calendar with Pillow and refresh the B&W panel"""
         try:
             print("=== Starting B&W display update ===")
             
-            # Check if we need to fetch fresh data from APIs (every 30 minutes)
             current_time = time.time()
             if (current_time - self.last_api_fetch) >= self.API_CACHE_DURATION:
                 print("Fetching fresh data from APIs...")
@@ -201,22 +163,30 @@ class DisplayService:
                 self.last_api_fetch = current_time
             else:
                 print("Using cached data (API cache still valid)")
-            
-            # Send data to ESP32 via I2C (every 30 seconds)
-            if (current_time - self.last_i2c_send) >= self.I2C_SEND_INTERVAL:
-                print("Sending data to ESP32 via I2C...")
-                self._send_data_to_esp32()
-                self.last_i2c_send = current_time
+
+            portrait = render_bw_image(self.cached_weather_data, self.cached_calendar_data, datetime.now(pytz.UTC))
+            self._save_png_atomic(portrait, BW_PREVIEW_FILE)
+            print(f"✓ B&W image rendered ({portrait.size[0]}x{portrait.size[1]}) and saved as {BW_PREVIEW_FILE}")
+
+            panel = get_panel('bw')
+            if panel:
+                panel.show(to_panel_image(portrait))
             else:
-                print("I2C send interval not reached yet")
-            
+                print(f"✓ B&W display mocked - image saved as {BW_PREVIEW_FILE}")
+
             self._set_last_refresh_time('bw')
             print("✓ B&W display update completed")
-            
+
         except Exception as e:
             print(f"✗ B&W display update failed: {e}")
             raise Exception(f"B&W display update failed: {str(e)}")
     
+    def _save_png_atomic(self, image: Image.Image, path: str) -> None:
+        """Write to a temp file and rename, so the web preview never reads a half-written PNG"""
+        tmp_path = f"{path}.tmp"
+        image.save(tmp_path, format='PNG')
+        os.replace(tmp_path, path)
+
     def _fetch_and_cache_data(self):
         """Fetch fresh weather and calendar data from APIs and cache it"""
         try:
@@ -262,30 +232,21 @@ class DisplayService:
             self.cached_calendar_data = []
             
             if events:
-                for i, event in enumerate(events[:6]):  # Limit to 6 events
-                    # Safely handle start time (keep as UTC timestamp - ESP32 will convert to local timezone)
-                    start_time = 0
+                for event in events:
+                    if len(self.cached_calendar_data) >= 6:
+                        break
                     event_start = event.get('start') if event else None
-                    
-                    if event_start is not None and hasattr(event_start, 'timestamp'):
-                        try:
-                            start_time = int(event_start.timestamp())
-                        except (AttributeError, TypeError):
-                            start_time = 0
-                    
-                    # Safely handle other fields
                     title = event.get('title', '') if event else ''
                     location = event.get('location', '') if event else ''
-                    
-                    event_data = {
-                        'title': self._sanitize_text_for_display(title)[:63],  # Limit to 63 chars
-                        'location': self._sanitize_text_for_display(location)[:31] if location else '',  # Limit to 31 chars
-                        'start_time': start_time,
-                        'valid': bool(title),
+                    if event_start is None or not title:
+                        continue
+                    self.cached_calendar_data.append({
+                        'title': title,
+                        'location': location or '',
+                        'start': event_start,
                         'all_day': bool(event.get('all_day', False)),
-                    }
-                    self.cached_calendar_data.append(event_data)
-            
+                    })
+
             print(f"✓ Calendar cached: {len(self.cached_calendar_data)} events")
             
         except Exception as e:
@@ -311,204 +272,6 @@ class DisplayService:
                 }
             if not self.cached_calendar_data:
                 self.cached_calendar_data = []
-    
-    def _send_data_to_esp32(self):
-        """Send cached weather and calendar data to ESP32 via I2C"""
-        if not self.cached_weather_data:
-            print("✗ No cached weather data to send")
-            return
-        
-        # Initialize I2C if needed
-        if not self._ensure_i2c_initialized():
-            print("✗ I2C not available — cannot reach ESP32 (it renders the B&W panel)")
-            return
-        
-        try:
-            # Prepare data structure matching ESP32 expectations
-            data = self._prepare_esp32_data()
-            
-            # Send data via I2C using simple write method (better for large data)
-            print(f"Sending {len(data)} bytes to ESP32 at address 0x{ESP32_I2C_ADDRESS:02X}")
-            
-            # Wait a moment to ensure ESP32 is ready for new transmission
-            time.sleep(0.1)
-            
-            # Send data in smaller chunks for better reliability
-            # Use 15 bytes per chunk to ensure reliable transmission
-            chunk_size = 15
-            total_chunks = (len(data) + chunk_size - 1) // chunk_size
-            print(f"Sending {total_chunks} chunks of max {chunk_size} bytes each...")
-            
-            chunks_sent = 0
-            total_bytes_sent = 0
-            
-            for i in range(0, len(data), chunk_size):
-                chunk = data[i:i+chunk_size]
-                chunk_num = i // chunk_size + 1
-                actual_chunk_size = len(chunk)
-                
-                # Retry mechanism for each chunk
-                max_chunk_retries = 3
-                chunk_sent = False
-                
-                for retry in range(max_chunk_retries):
-                    try:
-                        # Send JSON data directly without register byte prefix
-                        # Use write_i2c_block_data with register 0x00 to avoid 0xFF corruption
-                        chunk_list = list(chunk)
-                        self.i2c_bus.write_i2c_block_data(ESP32_I2C_ADDRESS, 0x00, chunk_list)
-                        chunk_sent = True
-                        chunks_sent += 1
-                        total_bytes_sent += actual_chunk_size
-                        
-                        if chunks_sent % 5 == 0:  # Progress every 5 chunks
-                            print(f"Progress: {chunks_sent}/{total_chunks} chunks sent ({total_bytes_sent} bytes)")
-                        
-                        break  # Success, exit retry loop
-                        
-                    except Exception as chunk_error:
-                        if retry < max_chunk_retries - 1:
-                            print(f"Chunk {chunk_num} failed (attempt {retry + 1}), retrying...")
-                            time.sleep(0.05)  # Wait before retry
-                        else:
-                            print(f"✗ Chunk {chunk_num} ({actual_chunk_size} bytes) failed after {max_chunk_retries} attempts: {chunk_error}")
-                
-                if not chunk_sent:
-                    print("✗ Stopping transmission due to chunk failure")
-                    break
-                
-                # Longer delay between chunks for ESP32 processing  
-                time.sleep(0.05)  # 50ms delay between chunks for more reliable transmission
-            
-            print(f"✓ Transmission completed: {chunks_sent}/{total_chunks} chunks sent ({total_bytes_sent} total bytes)")
-            
-            # If transmission was incomplete, wait and check ESP32 status
-            if chunks_sent < total_chunks:
-                print(f"⚠ Incomplete transmission! Only {chunks_sent}/{total_chunks} chunks sent")
-            
-            # Give ESP32 time to process all chunks before status check
-            time.sleep(0.1)
-            
-            # Read ESP32 status
-            try:
-                status = self.i2c_bus.read_byte(ESP32_I2C_ADDRESS)
-                print(f"✓ ESP32 status: {'Data received' if status == 1 else 'Waiting for data'}")
-                
-                # If ESP32 still waiting and we sent all chunks, there might be a timing issue
-                if status == 0 and chunks_sent == total_chunks:
-                    print("⚠ ESP32 status shows 'waiting' despite complete transmission")
-                
-            except Exception as status_error:
-                print(f"✓ Data sent (status read failed: {status_error})")
-            
-        except Exception as e:
-            print(f"✗ I2C communication failed: {e}")
-    
-    def _prepare_esp32_data(self):
-        """Prepare JSON data for ESP32 communication"""
-        print(f"Preparing modern enhanced JSON data for ESP32")
-        print(f"Weather - Current: {self.cached_weather_data['current_temperature']}°C, Today: {self.cached_weather_data['today_min']}-{self.cached_weather_data['today_max']}°C")
-        print(f"Modern data - Humidity: {self.cached_weather_data.get('humidity', 0)}%, Wind: {self.cached_weather_data.get('wind_speed', 0)}m/s")
-        
-        # Prepare events data - only send the events we have
-        events_data = []
-        for i, event in enumerate(self.cached_calendar_data[:6]):  # Limit to 6 events
-            event_data = {
-                "title": self._sanitize_text_for_display(event['title'])[:63],  # Limit title length
-                "location": self._sanitize_text_for_display(event['location']) if event['location'] != 'None' else '',
-                "start_time": event['start_time'],
-                "valid": event['valid'],
-                "all_day": bool(event.get('all_day', False)),
-            }
-            events_data.append(event_data)
-        
-        # Create complete data structure with enhanced weather
-        json_data = {
-            "weather": {
-                "current_temperature": float(self.cached_weather_data['current_temperature']),
-                "current_description": self._sanitize_text_for_display(self.cached_weather_data['current_description'])[:63],
-                "today_min": float(self.cached_weather_data['today_min']),
-                "today_max": float(self.cached_weather_data['today_max']),
-                "today_description": self._sanitize_text_for_display(self.cached_weather_data['today_description'])[:63],
-                "tomorrow_min": float(self.cached_weather_data['tomorrow_min']) if self.cached_weather_data['tomorrow_min'] is not None else None,
-                "tomorrow_max": float(self.cached_weather_data['tomorrow_max']) if self.cached_weather_data['tomorrow_max'] is not None else None,
-                "tomorrow_description": self._sanitize_text_for_display(self.cached_weather_data['tomorrow_description'])[:63] if self.cached_weather_data['tomorrow_description'] else None,
-                "location": self._sanitize_text_for_display(self.cached_weather_data['location'])[:31],
-                # Enhanced modern display data (no icons)
-                "humidity": int(self.cached_weather_data.get('humidity', 0)),
-                "wind_speed": float(self.cached_weather_data.get('wind_speed', 0.0)),
-                "timestamp": self.cached_weather_data['timestamp']
-            },
-            "events": events_data,
-            "event_count": len(events_data),
-            "timestamp": int(time.time())  # Current timestamp for data freshness
-        }
-        
-        # Calculate hash for change detection
-        data_hash = self._calculate_data_hash(json_data)
-        json_data["data_hash"] = data_hash
-        
-        # Convert to JSON string and encode to bytes
-        json_string = json.dumps(json_data, separators=(',', ':'))  # Compact JSON
-        json_bytes = json_string.encode('utf-8')
-        
-        print(f"JSON data prepared: {len(json_bytes)} bytes")
-        print(f"Event count: {len(events_data)}")
-        print(f"Data hash: {data_hash}")
-        print(f"JSON preview (first 100 chars): {json_string[:100]}...")
-        
-        return json_bytes
-    
-    def _sanitize_text_for_display(self, text: str) -> str:
-        """Sanitize text by replacing German umlauts and special characters for ESP32 display"""
-        if not text:
-            return text
-        
-        # Replace German umlauts and special characters
-        replacements = {
-            'ä': 'ae',
-            'ö': 'oe', 
-            'ü': 'ue',
-            'Ä': 'Ae',
-            'Ö': 'Oe',
-            'Ü': 'Ue',
-            'ß': 'ss',
-            'é': 'e',
-            'è': 'e',
-            'ê': 'e',
-            'á': 'a',
-            'à': 'a',
-            'â': 'a',
-            'í': 'i',
-            'ì': 'i',
-            'î': 'i',
-            'ó': 'o',
-            'ò': 'o',
-            'ô': 'o',
-            'ú': 'u',
-            'ù': 'u',
-            'û': 'u',
-            'ç': 'c',
-            'ñ': 'n'
-        }
-        
-        sanitized = text
-        for char, replacement in replacements.items():
-            sanitized = sanitized.replace(char, replacement)
-        
-        # Remove any remaining non-ASCII characters
-        sanitized = ''.join(char if ord(char) < 128 else '?' for char in sanitized)
-        
-        return sanitized
-    
-    def _calculate_data_hash(self, json_data: dict) -> str:
-        """Calculate a hash of the JSON data for change detection"""
-        # Create a consistent string representation for hashing
-        # Sort keys to ensure consistent ordering
-        json_string = json.dumps(json_data, sort_keys=True, separators=(',', ':'))
-        # Calculate SHA256 hash and return first 8 characters (32-bit equivalent)
-        hash_object = hashlib.sha256(json_string.encode('utf-8'))
-        return hash_object.hexdigest()[:8]
     
     def generate_daily_image(self) -> Image.Image:
         """Generate AI image based on calendar events and weather"""
