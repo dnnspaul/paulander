@@ -31,7 +31,10 @@ class WeatherService:
             response.raise_for_status()
             return response.json()
         except requests.RequestException as e:
-            raise Exception(f"Weather API request failed: {str(e)}")
+            # str(e) contains the request URL including the API key, so report only the type/status
+            status = getattr(getattr(e, 'response', None), 'status_code', None)
+            detail = f"HTTP {status}" if status else type(e).__name__
+            raise Exception(f"Weather API request failed: {detail}") from None
     
     def get_current_weather(self) -> Dict[str, Any]:
         """Get current weather data"""
@@ -50,6 +53,7 @@ class WeatherService:
                 'description': data['weather'][0]['description'].title(),
                 'main': data['weather'][0]['main'],
                 'icon': data['weather'][0]['icon'],
+                'condition_id': data['weather'][0]['id'],
                 'wind_speed': round(data['wind']['speed'], 1),
                 'wind_direction': data['wind'].get('deg', 0),
                 'visibility': data.get('visibility', 10000) / 1000,  # Convert to km
@@ -145,6 +149,7 @@ class WeatherService:
             'description': weather_item['description'].title(),
             'main': weather_item['main'],
             'icon': weather_item['icon'],
+            'condition_id': weather_item.get('id'),
             'wind_speed': round(sum(item['wind']['speed'] for item in day_data) / len(day_data), 1)
         }
     
@@ -158,6 +163,8 @@ class WeatherService:
                 'location': current['location'],
                 'current_temperature': current['temperature'],
                 'current_description': current['description'],
+                'current_condition_id': current.get('condition_id'),
+                'current_icon': current.get('icon'),
                 'timestamp': current['timestamp']
             }
             
@@ -166,7 +173,9 @@ class WeatherService:
                 result.update({
                     'today_min': today_forecast['temp_min'],
                     'today_max': today_forecast['temp_max'],
-                    'today_description': today_forecast['description']
+                    'today_description': today_forecast['description'],
+                    'today_condition_id': today_forecast.get('condition_id'),
+                    'today_icon': today_forecast.get('icon')
                 })
                 
                 # Add tomorrow's forecast if available
@@ -175,7 +184,9 @@ class WeatherService:
                     result.update({
                         'tomorrow_min': tomorrow_forecast['temp_min'],
                         'tomorrow_max': tomorrow_forecast['temp_max'], 
-                        'tomorrow_description': tomorrow_forecast['description']
+                        'tomorrow_description': tomorrow_forecast['description'],
+                        'tomorrow_condition_id': tomorrow_forecast.get('condition_id'),
+                        'tomorrow_icon': tomorrow_forecast.get('icon')
                     })
                 else:
                     # No tomorrow data available
@@ -190,6 +201,8 @@ class WeatherService:
                     'today_min': current['temperature'],
                     'today_max': current['temperature'],
                     'today_description': current['description'],
+                    'today_condition_id': current.get('condition_id'),
+                    'today_icon': current.get('icon'),
                     'tomorrow_min': None,
                     'tomorrow_max': None,
                     'tomorrow_description': 'No forecast available'
