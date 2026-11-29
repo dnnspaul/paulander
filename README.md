@@ -211,20 +211,28 @@ systemctl start paulander ||
 echo "Upgrade failed - paulander is stopped, see the note below"
 ```
 
-If it fails, do not run it again right away. Go back by hand (after going back you
-can run the block again once the cause is fixed): stop the service with
-`systemctl stop paulander` (harmless when it is already stopped), restore the saved
-unit with `cp /root/paulander.service.pre-update /etc/systemd/system/paulander.service`, run
-`git checkout "$(cat /root/paulander.prev-commit)"`, `git submodule update --init`,
-`[ ! -e /root/uv.lock.pre-update ] || mv /root/uv.lock.pre-update uv.lock` (run it
-unconditionally: after the checkout `git status` looks clean even though the old lock
-is gone), `systemctl daemon-reload`, `/root/.local/bin/uv sync --extra rpi` and
-`systemctl start paulander`. After a successful upgrade the normal update block above
-applies for the next update. Until that update has run, the saved rollback target is
-the pre-upgrade commit, which has no lock file: to go back to the old version in that
-time, use the manual steps above, not the rollback block. After the first successful
-normal update you can delete `/root/uv.lock.pre-update` and
-`/root/paulander.service.pre-update`.
+If it fails, do not run it again right away. Go back to the old version by hand
+first; once the cause is fixed, you can run the block again. The same steps also
+take you back after a successful upgrade, as long as no normal update has run since:
+
+1. `cd /root/paulander`
+2. `systemctl stop paulander` (harmless when it is already stopped)
+3. `cp /root/paulander.service.pre-update /etc/systemd/system/paulander.service`
+4. `git checkout "$(cat /root/paulander.prev-commit)"`
+5. `git submodule update --init`
+6. `[ ! -e /root/uv.lock.pre-update ] || mv /root/uv.lock.pre-update uv.lock`
+   (run it unconditionally: after the checkout `git status` looks clean even though
+   the old lock is gone)
+7. `systemctl daemon-reload`
+8. `/root/.local/bin/uv sync --extra rpi`
+9. `systemctl start paulander`
+
+After a successful upgrade the normal update block above applies for the next update.
+Until that update has run, the saved rollback target is the pre-upgrade commit, which
+has no lock file, so use the steps above instead of the rollback block. After the
+first successful normal update you can delete `/root/uv.lock.pre-update`; keep
+`/root/paulander.service.pre-update`, because the update block reuses it as its
+rollback copy.
 
 ## Configuration
 
