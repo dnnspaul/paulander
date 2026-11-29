@@ -5,6 +5,7 @@ The layout is ported from the former ESP32 sketch (GxEPD2, setRotation(3)): a po
 semantics), hence anchor="ls"/"ms". Pure Pillow + pytz: no hardware, no network.
 """
 import functools
+import math
 import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -23,6 +24,7 @@ FONT_BOLD = "DejaVuSansMono-Bold.ttf"
 SMALL_PX = 18                 # ~ FreeMono 9pt: 10.8 px advance (sketch assumes 11)
 LARGE_PX = 23                 # ~ FreeMonoBold 12pt: 13.9 px advance (sketch assumes 14)
 MARGIN = 30
+CARD_Y, CARD_W, CARD_H = 65, 126, 138     # weather cards: title, icon, temperature, label
 BLACK, WHITE = 0, 255
 
 WEEKDAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
@@ -46,29 +48,193 @@ def _box(x: int, y: int, w: int, h: int) -> Tuple[int, int, int, int]:
 
 
 def _temp_text(t_min: Any, t_max: Any) -> str:
-    lo = f"{float(t_min):.0f}"
-    hi = f"{float(t_max):.0f}"
+    lo = str(int(round(float(t_min))))   # int(): no "-0" for values between -0.5 and 0
+    hi = str(int(round(float(t_max))))
     return f"{lo}°C" if lo == hi else f"{lo}-{hi}°"
 
 
-def _weather_card(draw: ImageDraw.ImageDraw, x: int, title: str, t_min: Any, t_max: Any, desc: Any) -> None:
-    y, card_w, card_h = 65, 126, 130
-    cx = x + card_w // 2
-    draw.rectangle(_box(x, y, card_w, card_h), outline=BLACK)
-    draw.text((cx, y + 20), title, font=_font(False, SMALL_PX), fill=BLACK, anchor="ms")
-    draw.text((cx, y + 60), _temp_text(t_min, t_max), font=_font(True, LARGE_PX), fill=BLACK, anchor="ms")
-    text = _clean(desc)
-    if len(text) > 11:
-        text = text[:9] + ".."
-    draw.text((cx, y + card_h - 20), text, font=_font(False, SMALL_PX), fill=BLACK, anchor="ms")
+# --- weather icons -----------------------------------------------------------------------------
+# Drawn with Pillow primitives (no image assets or emoji fonts). Every icon fits a 48x44 box.
+ICON_W, ICON_H = 48, 44
+LINE = 2
+
+# OpenWeather condition id -> (icon kind, German label of at most 10 characters)
+_CONDITION_GROUPS = [
+    (200, 232, "thunder", "Gewitter"),
+    (300, 321, "drizzle", "Niesel"),
+    (500, 501, "rain", "Regen"),
+    (502, 504, "heavy_rain", "Starkregen"),
+    (511, 511, "sleet", "Eisregen"),
+    (520, 531, "shower", "Schauer"),
+    (600, 602, "snow", "Schnee"),
+    (611, 616, "sleet", "Graupel"),
+    (620, 622, "snow", "Schnee"),
+    (701, 701, "fog", "Dunst"),
+    (711, 711, "fog", "Rauch"),
+    (721, 721, "fog", "Dunst"),
+    (731, 731, "fog", "Staub"),
+    (741, 741, "fog", "Nebel"),
+    (751, 751, "fog", "Sand"),
+    (761, 761, "fog", "Staub"),
+    (762, 762, "fog", "Asche"),
+    (771, 771, "fog", "Böen"),
+    (781, 781, "fog", "Tornado"),
+    (801, 801, "partly", "Heiter"),
+    (802, 802, "partly", "Wolkig"),
+    (803, 803, "cloud", "Bewölkt"),
+    (804, 804, "overcast", "Bedeckt"),
+]
+# fallback when only the icon code ("10d", "01n", ...) is known
+_ICON_CODE_IDS = {"01": 800, "02": 801, "03": 802, "04": 803, "09": 520, "10": 500, "11": 200, "13": 600, "50": 741}
 
 
-def _info_card(draw: ImageDraw.ImageDraw, x: int, title: str, text: str) -> None:
-    y, card_w, card_h = 65, 126, 130
+def weather_kind(condition_id: Any, icon: Any = None) -> Tuple[str, str]:
+    """Map an OpenWeather condition id (or, without one, the icon code) to (icon kind, label)
+
+    The label comes only from this table, never from the free-text description, so it is
+    always short enough for the card. Unknown conditions give ("none", "--").
+    """
+    night = str(icon or "").endswith("n")
+    try:
+        cid = int(condition_id)
+    except (TypeError, ValueError):
+        cid = _ICON_CODE_IDS.get(str(icon or "")[:2])
+        if cid is None:
+            return "none", "--"
+    if cid == 800:
+        return ("moon", "Klar") if night else ("sun", "Sonnig")
+    for lo, hi, kind, label in _CONDITION_GROUPS:
+        if lo <= cid <= hi:
+            if night and kind == "partly":
+                kind = "moon_cloud"
+            return kind, label
+    return "none", "--"
+
+
+def _grown(box: Tuple[float, float, float, float], e: int) -> Tuple[int, int, int, int]:
+    return (round(box[0]) - e, round(box[1]) - e, round(box[2]) + e, round(box[3]) + e)
+
+
+def _cloud(draw: ImageDraw.ImageDraw, x: int, y: int, w: int, h: int) -> None:
+    """Outlined cloud in the box (x, y, w, h): the union of its shapes, grown for the outline and
+    then filled white again, so whatever is behind the cloud is hidden"""
+    rr = h * 0.32
+    big = h * 0.85
+    bx = w * 0.40 - big / 2
+    small = h * 0.62
+    sx = w * 0.70 - small / 2
+    parts = [
+        ("e", (0, h - 2 * rr, 2 * rr, h)),
+        ("e", (w - 2 * rr, h - 2 * rr, w, h)),
+        ("r", (rr, h - 2 * rr, w - rr, h)),
+        ("e", (bx, 0, bx + big, big)),
+        ("e", (sx, h * 0.18, sx + small, h * 0.18 + small)),
+    ]
+    for fill, grow in ((BLACK, LINE), (WHITE, 0)):
+        for kind, (x0, y0, x1, y1) in parts:
+            box = _grown((x + x0, y + y0, x + x1, y + y1), grow)
+            if kind == "e":
+                draw.ellipse(box, fill=fill)
+            else:
+                draw.rectangle(box, fill=fill)
+
+
+def _sun(draw: ImageDraw.ImageDraw, cx: int, cy: int, r: int, ray_in: int, ray_out: int) -> None:
+    draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=WHITE, outline=BLACK, width=LINE)
+    for i in range(8):
+        a = math.radians(i * 45)
+        draw.line((cx + ray_in * math.cos(a), cy + ray_in * math.sin(a),
+                   cx + ray_out * math.cos(a), cy + ray_out * math.sin(a)), fill=BLACK, width=LINE)
+
+
+def _moon(draw: ImageDraw.ImageDraw, cx: int, cy: int, r: int) -> None:
+    draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=BLACK)
+    ox, oy, r2 = cx + r * 0.55, cy - r * 0.35, r * 0.85
+    draw.ellipse((ox - r2, oy - r2, ox + r2, oy + r2), fill=WHITE)
+
+
+def _rain(draw: ImageDraw.ImageDraw, xs: List[int], y0: int, length: int) -> None:
+    for x in xs:
+        draw.line((x + 2, y0, x - 2, y0 + length), fill=BLACK, width=LINE)
+
+
+def _flake(draw: ImageDraw.ImageDraw, cx: int, cy: int, r: int = 3) -> None:
+    for a in (0, 45, 90, 135):
+        dx, dy = r * math.cos(math.radians(a)), r * math.sin(math.radians(a))
+        draw.line((cx - dx, cy - dy, cx + dx, cy + dy), fill=BLACK, width=1)
+
+
+def draw_weather_icon(draw: ImageDraw.ImageDraw, cx: int, top: int, kind: str) -> None:
+    """Draw the icon of `kind` (see weather_kind) centered on cx, from y=top down ICON_H px"""
+    ox, oy = cx - ICON_W // 2, top
+
+    if kind == "sun":
+        _sun(draw, ox + 24, oy + 22, 10, 14, 20)
+    elif kind == "moon":
+        _moon(draw, ox + 24, oy + 22, 15)
+    elif kind == "partly":
+        _sun(draw, ox + 17, oy + 15, 8, 12, 16)
+        _cloud(draw, ox + 12, oy + 18, 34, 22)
+    elif kind == "moon_cloud":
+        _moon(draw, ox + 17, oy + 14, 11)
+        _cloud(draw, ox + 12, oy + 18, 34, 22)
+    elif kind == "cloud":
+        _cloud(draw, ox + 4, oy + 9, 40, 26)
+    elif kind == "overcast":
+        _cloud(draw, ox + 17, oy + 3, 28, 19)
+        _cloud(draw, ox + 3, oy + 14, 36, 24)
+    elif kind == "drizzle":
+        _cloud(draw, ox + 5, oy + 2, 38, 24)
+        for x, y in ((13, 33), (24, 33), (35, 33), (18, 39), (29, 39)):
+            draw.rectangle((ox + x, oy + y, ox + x + 1, oy + y + 2), fill=BLACK)
+    elif kind == "rain":
+        _cloud(draw, ox + 5, oy + 2, 38, 24)
+        _rain(draw, [ox + 15, ox + 24, ox + 33], oy + 33, 9)
+    elif kind == "heavy_rain":
+        _cloud(draw, ox + 5, oy + 2, 38, 24)
+        _rain(draw, [ox + 12, ox + 20, ox + 28, ox + 36], oy + 32, 11)
+    elif kind == "shower":
+        _sun(draw, ox + 14, oy + 11, 7, 10, 13)
+        _cloud(draw, ox + 13, oy + 9, 33, 21)
+        _rain(draw, [ox + 20, ox + 29, ox + 38], oy + 35, 8)
+    elif kind == "thunder":
+        _cloud(draw, ox + 5, oy + 1, 38, 24)
+        draw.polygon([(ox + 27, oy + 27), (ox + 17, oy + 37), (ox + 23, oy + 37), (ox + 20, oy + 44),
+                      (ox + 32, oy + 33), (ox + 26, oy + 33)], fill=BLACK)
+    elif kind == "snow":
+        _cloud(draw, ox + 5, oy + 1, 38, 24)
+        for x, y in ((13, 34), (24, 40), (35, 34)):
+            _flake(draw, ox + x, oy + y)
+    elif kind == "sleet":
+        _cloud(draw, ox + 5, oy + 1, 38, 24)
+        _rain(draw, [ox + 14, ox + 35], oy + 31, 9)
+        _flake(draw, ox + 24, oy + 37)
+    elif kind == "fog":
+        for y, x0, x1 in ((8, 8, 36), (18, 12, 44), (28, 4, 34), (38, 10, 40)):
+            draw.line((ox + x0, oy + y, ox + x1, oy + y), fill=BLACK, width=LINE + 1)
+    # "none": nothing is drawn
+
+
+def _weather_card(draw: ImageDraw.ImageDraw, x: int, title: str, t_min: Any, t_max: Any,
+                  condition_id: Any, icon: Any) -> None:
+    y, card_w = CARD_Y, CARD_W
+    kind, label = weather_kind(condition_id, icon)
     cx = x + card_w // 2
-    draw.rectangle(_box(x, y, card_w, card_h), outline=BLACK)
+    draw.rectangle(_box(x, y, card_w, CARD_H), outline=BLACK)
     draw.text((cx, y + 20), title, font=_font(False, SMALL_PX), fill=BLACK, anchor="ms")
-    draw.text((cx, y + 65 + 5), text, font=_font(False, SMALL_PX), fill=BLACK, anchor="ms")
+    draw_weather_icon(draw, cx, y + 30, kind)
+    draw.text((cx, y + 100), _temp_text(t_min, t_max), font=_font(True, LARGE_PX), fill=BLACK, anchor="ms")
+    draw.text((cx, y + CARD_H - 15), label, font=_font(False, SMALL_PX), fill=BLACK, anchor="ms")
+
+
+def _info_card(draw: ImageDraw.ImageDraw, x: int, title: str, lines: List[str]) -> None:
+    y, card_w = CARD_Y, CARD_W
+    cx = x + card_w // 2
+    draw.rectangle(_box(x, y, card_w, CARD_H), outline=BLACK)
+    draw.text((cx, y + 20), title, font=_font(False, SMALL_PX), fill=BLACK, anchor="ms")
+    base = y + CARD_H // 2 + 12 - 11 * (len(lines) - 1)
+    for i, line in enumerate(lines):
+        draw.text((cx, base + 22 * i), line, font=_font(False, SMALL_PX), fill=BLACK, anchor="ms")
 
 
 def _date_label(event_date: date, today: date) -> str:
@@ -114,20 +280,21 @@ def render_bw_image(weather: Optional[Dict[str, Any]], events: Optional[List[Dic
     draw.line((MARGIN, 56, W - MARGIN, 56), fill=BLACK)
 
     # 2. Weather cards
-    card_w = (W - 60 - 40) // 3
+    card_w = CARD_W
     xs = [MARGIN, MARGIN + card_w + 20, MARGIN + 2 * card_w + 40]
     current = weather.get('current_temperature') or 0
-    _weather_card(draw, xs[0], "JETZT", current, current, weather.get('current_description'))
+    _weather_card(draw, xs[0], "JETZT", current, current,
+                  weather.get('current_condition_id'), weather.get('current_icon'))
     _weather_card(draw, xs[1], "HEUTE", weather.get('today_min') or 0, weather.get('today_max') or 0,
-                  weather.get('today_description'))
+                  weather.get('today_condition_id'), weather.get('today_icon'))
     if weather.get('tomorrow_min') is None or weather.get('tomorrow_max') is None:
-        _info_card(draw, xs[2], "MORGEN", "Keine Daten")
+        _info_card(draw, xs[2], "MORGEN", ["Keine", "Daten"])
     else:
         _weather_card(draw, xs[2], "MORGEN", weather.get('tomorrow_min'), weather.get('tomorrow_max'),
-                      weather.get('tomorrow_description'))
+                      weather.get('tomorrow_condition_id'), weather.get('tomorrow_icon'))
 
     # 3. Details bar
-    bar_x, bar_y, bar_w, bar_h = MARGIN, 205, 420, 25
+    bar_x, bar_y, bar_w, bar_h = MARGIN, CARD_Y + CARD_H + 10, 420, 25
     draw.rectangle(_box(bar_x, bar_y, bar_w, bar_h), outline=BLACK)
     base = bar_y + 18
     humidity = int(weather.get('humidity') or 0)
@@ -142,8 +309,8 @@ def render_bw_image(weather: Optional[Dict[str, Any]], events: Optional[List[Dic
     draw.text((bar_x + bar_w - 100, base), age, font=small, fill=BLACK, anchor="ls")
 
     # 4. Events
-    draw.text((MARGIN, 270), "TERMINE", font=large_bold, fill=BLACK, anchor="ls")
-    y = 295
+    draw.text((MARGIN, bar_y + 65), "TERMINE", font=large_bold, fill=BLACK, anchor="ls")
+    y = bar_y + 90
     bottom = H - 60
     valid_events = [e for e in events if e.get('start') is not None and _clean(e.get('title'))]
     if calendar_error:
@@ -189,21 +356,22 @@ def render_bw_image(weather: Optional[Dict[str, Any]], events: Optional[List[Dic
                 loc = ""
             if len(loc) > 28:
                 loc = loc[:26] + ".."
-            draw.text((110, y + (18 if loc else 25)), title, font=small_bold, fill=BLACK, anchor="ls")
+            draw.text((110, y + (15 if loc else 25)), title, font=small_bold, fill=BLACK, anchor="ls")
             if loc:
-                draw.text((110, y + 32), f"@ {loc}", font=small, fill=BLACK, anchor="ls")
+                draw.text((110, y + 36), f"@ {loc}", font=small, fill=BLACK, anchor="ls")
             y += 50
             drawn += 1
         remaining = len(valid_events) - drawn
-        if remaining > 0 and y < bottom:
-            draw.text((MARGIN, y), f"+ {remaining} weitere...", font=small, fill=BLACK, anchor="ls")
+        if remaining > 0 and y + 4 < bottom:
+            draw.text((MARGIN, y + 4), f"+ {remaining} weitere...", font=small, fill=BLACK, anchor="ls")
 
     # 5. Footer
     footer_y = H - 25
     draw.line((MARGIN, 755, W - MARGIN, 755), fill=BLACK)
     draw.text((MARGIN, footer_y), "PAULANDER", font=small, fill=BLACK, anchor="ls")
-    hhmm = datetime.fromtimestamp(ts, DISPLAY_TZ).strftime("%H:%M")
-    draw.text((W // 2, footer_y), f"Update:{hhmm}", font=small, fill=BLACK, anchor="ms")
+    if calendar_error != 'unreachable':   # the notice already shows the time of the last attempt
+        hhmm = datetime.fromtimestamp(ts, DISPLAY_TZ).strftime("%H:%M")
+        draw.text((W // 2, footer_y), f"Update:{hhmm}", font=small, fill=BLACK, anchor="ms")
     draw.text((430, footer_y), "<3", font=small, fill=BLACK, anchor="ls")
 
     return img
@@ -221,12 +389,18 @@ def sample_data(now: datetime) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
     weather = {
         'current_temperature': 7.4,
         'current_description': "Leichter Regen",
+        'current_condition_id': 500,
+        'current_icon': "10d",
         'today_min': 3.2,
         'today_max': 9.6,
         'today_description': "Überwiegend bewölkt",
+        'today_condition_id': 801,
+        'today_icon': "02d",
         'tomorrow_min': -1.0,
         'tomorrow_max': 5.0,
         'tomorrow_description': "Schnee",
+        'tomorrow_condition_id': 601,
+        'tomorrow_icon': "13d",
         'location': "Berlin",
         'humidity': 81,
         'wind_speed': 4.3,
@@ -261,6 +435,27 @@ def sample_data(now: datetime) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
     return weather, events
 
 
+def render_icon_sheet() -> Image.Image:
+    """One weather card per icon kind and label, three per row (documentation/layout check)"""
+    samples = [(800, "01d"), (800, "01n"), (801, "02d"), (801, "02n"), (802, "03d"), (803, "04d"),
+               (804, "04d"), (300, "09d"), (500, "10d"), (502, "10d"), (511, "13d"), (520, "09d"),
+               (200, "11d"), (600, "13d"), (611, "13d"), (741, "50d"), (701, "50d"), (None, None)]
+    rows = (len(samples) + 2) // 3
+    sheet = Image.new("1", (CANVAS_SIZE[0], rows * (CARD_H + 10) + 10), WHITE)
+    draw = ImageDraw.Draw(sheet)
+    draw.fontmode = "1"
+    for i, (cid, icon) in enumerate(samples):
+        x = MARGIN + (i % 3) * (CARD_W + 20)
+        # _weather_card draws at the fixed CARD_Y, so draw each card on a strip and paste it
+        strip = Image.new("1", (CANVAS_SIZE[0], CARD_Y + CARD_H + 1), WHITE)
+        sdraw = ImageDraw.Draw(strip)
+        sdraw.fontmode = "1"
+        _weather_card(sdraw, x, str(cid or "?"), 7, 7, cid, icon)
+        sheet.paste(strip.crop((x, CARD_Y, x + CARD_W, CARD_Y + CARD_H)),
+                    (x, 10 + (i // 3) * (CARD_H + 10)))
+    return sheet
+
+
 def main(argv: List[str]) -> int:
     out = Path(argv[0]) if argv else Path("bw_sample.png")
     now = datetime.now(pytz.UTC)
@@ -280,7 +475,12 @@ def main(argv: List[str]) -> int:
     error_path = out.with_name(out.stem + "_calendar_error.png")
     error.save(error_path)
 
-    for path, image in ((out, full), (empty_path, empty), (panel_path, panel), (error_path, error)):
+    icons = render_icon_sheet()
+    icons_path = out.with_name(out.stem + "_icons.png")
+    icons.save(icons_path)
+
+    for path, image in ((out, full), (empty_path, empty), (panel_path, panel), (error_path, error),
+                        (icons_path, icons)):
         print(f"✓ {path} ({image.size[0]}x{image.size[1]})")
     return 0
 
