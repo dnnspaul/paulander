@@ -51,7 +51,9 @@ class SchedulerService:
             trigger=CronTrigger(minute='0,30'),
             id='bw_display_refresh',
             name='Refresh B&W Display',
-            replace_existing=True
+            replace_existing=True,
+            misfire_grace_time=300,
+            coalesce=True
         )
         
         # Schedule color display refresh (daily at configured time)
@@ -63,7 +65,9 @@ class SchedulerService:
                 trigger=CronTrigger(hour=hour, minute=minute),
                 id='color_display_refresh',
                 name='Refresh Color Display',
-                replace_existing=True
+                replace_existing=True,
+                misfire_grace_time=300,
+                coalesce=True
             )
         except ValueError:
             print(f"Invalid color display refresh time: {color_refresh_time}")
@@ -87,7 +91,9 @@ class SchedulerService:
             run_date=run_time,
             id='initial_bw_refresh',
             name='Initial B&W Display Refresh',
-            replace_existing=True
+            replace_existing=True,
+            misfire_grace_time=300,
+            coalesce=True
         )
         
         # Schedule color display refresh after 10 seconds (takes longer)
@@ -98,7 +104,9 @@ class SchedulerService:
             run_date=run_time,
             id='initial_color_refresh',
             name='Initial Color Display Refresh',
-            replace_existing=True
+            replace_existing=True,
+            misfire_grace_time=300,
+            coalesce=True
         )
         
         print("Initial display refreshes scheduled:")

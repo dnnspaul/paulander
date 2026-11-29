@@ -130,6 +130,8 @@ class EPDBus:
             value = self._busy.value
             if value == 0 and self._deadline is not None and time.monotonic() > self._deadline:
                 raise TimeoutError(f"BUSY (GPIO {self.BUSY_PIN}) still busy after {self._armed_seconds}s")
+            if value == 0:
+                time.sleep(0.005)  # the vendor ReadBusy loop has no sleep of its own: don't spin a core
             return value
         return 0
 
