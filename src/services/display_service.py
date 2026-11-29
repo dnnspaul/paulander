@@ -1,5 +1,4 @@
 import os
-import sys
 from PIL import Image
 import numpy as np
 from datetime import datetime
@@ -19,13 +18,7 @@ from src.services.config_service import ConfigService
 from src.services.weather_service import WeatherService
 from src.services.calendar_service import CalendarService
 from src.services.weather_translations import translate_weather_description, translate_ui_text
-
-# Add the waveshare library path from git submodule
-waveshare_lib_path = os.path.join(os.path.dirname(__file__), '../../waveshare-epaper/RaspberryPi_JetsonNano/python/lib')
-sys.path.append(waveshare_lib_path)
-
-# Check if we should force mock mode (useful for development)
-FORCE_MOCK_DISPLAY = os.getenv('FORCE_MOCK_DISPLAY', 'false').lower() == 'true'
+from src.services.epd_hardware import get_panel, mock_mode, panel_status
 
 # I2C configuration
 ESP32_I2C_ADDRESS = 0x42
@@ -38,49 +31,6 @@ try:
 except ImportError:
     I2C_AVAILABLE = False
 
-# Global variables for lazy loading
-epd7in3e = None
-_epd7in3e_loaded = False
-_epd7in3e_error = None
-
-def _load_epd7in3e():
-    """Lazy load the epd7in3e module to avoid GPIO conflicts at import time"""
-    global epd7in3e, _epd7in3e_loaded, _epd7in3e_error
-    
-    if _epd7in3e_loaded:
-        return epd7in3e
-    
-    if FORCE_MOCK_DISPLAY:
-        print("FORCE_MOCK_DISPLAY is enabled - display functions will be mocked")
-        epd7in3e = None
-    else:
-        try:
-            # Import our custom RPi.GPIO-based epdconfig first
-            from src.services import epdconfig_rpi_gpio
-            
-            # Import the waveshare module
-            from waveshare_epd import epd7in3e as _epd7in3e
-            
-            # Monkey patch the epdconfig to use our RPi.GPIO implementation
-            _epd7in3e.epdconfig = epdconfig_rpi_gpio
-            
-            epd7in3e = _epd7in3e
-            print("Successfully imported epd7in3e module with RPi.GPIO patch")
-            print(f"Patched epdconfig module: {epd7in3e.epdconfig.__name__}")
-        except ImportError as e:
-            print(f"Warning: Waveshare e-paper library not available: {e}")
-            print("Display functions will be mocked.")
-            epd7in3e = None
-            _epd7in3e_error = e
-        except Exception as e:
-            print(f"Warning: Error importing display module: {e}")
-            print("Display functions will be mocked.")
-            epd7in3e = None
-            _epd7in3e_error = e
-    
-    _epd7in3e_loaded = True
-    return epd7in3e
-
 class DisplayService:
     def __init__(self):
         self.config_service = ConfigService()
@@ -92,10 +42,6 @@ class DisplayService:
         self.COLOR_HEIGHT = 480
         self.BW_WIDTH = 800  # These will be sent to ESP32 via I2C
         self.BW_HEIGHT = 480
-        
-        # Initialize color display (lazy loaded)
-        self.color_epd = None
-        self.display_initialized = False
         
         # I2C communication
         self.i2c_bus = None
@@ -112,27 +58,6 @@ class DisplayService:
         # Don't load the display module during init - wait until actually needed
         print("Display service initialized (hardware will be loaded on first use)")
     
-    def _ensure_display_loaded(self):
-        """Ensure the display hardware is loaded and initialized"""
-        if self.color_epd is not None:
-            return  # Already loaded
-        
-        # Lazy load the waveshare module
-        epd_module = _load_epd7in3e()
-        
-        if epd_module:
-            try:
-                print("Lazy loading display hardware...")
-                self.color_epd = epd_module.EPD()
-                print("✓ Color display hardware loaded successfully")
-            except Exception as e:
-                print(f"✗ Warning: Could not initialize color display: {e}")
-                print("This may be due to GPIO conflicts or hardware issues")
-                self.color_epd = None
-        else:
-            print("✗ Waveshare module not available, display functions will be mocked")
-            self.color_epd = None
-    
     def _ensure_i2c_initialized(self):
         """Ensure I2C bus is initialized for ESP32 communication"""
         if self.i2c_initialized:
@@ -142,7 +67,7 @@ class DisplayService:
             print("✗ smbus2 not available, I2C communication will be mocked")
             return False
         
-        if FORCE_MOCK_DISPLAY:
+        if mock_mode():
             print("✗ FORCE_MOCK_DISPLAY enabled, I2C communication will be mocked")
             return False
         
@@ -157,11 +82,7 @@ class DisplayService:
 
     def get_status(self) -> Dict[str, str]:
         """Get display status"""
-        # Try to lazy load display if not already loaded
-        if not self.color_epd:
-            self._ensure_display_loaded()
-        
-        color_status = "active" if self.color_epd else "unavailable"
+        color_status = panel_status('color')
         bw_status = "active"  # Assume ESP32 connection is always available
         
         return {
@@ -240,119 +161,18 @@ class DisplayService:
             image = image.rotate(180)
             print(f"✓ Image rotated: {image.size[0]}x{image.size[1]} pixels, mode: {image.mode}")
             
-            # Ensure display is loaded before using it
-            if not self.color_epd:
-                self._ensure_display_loaded()
-            
-            if self.color_epd:
-                print("Hardware display detected, initializing...")
-                
-                # Get the epd module for cleanup operations
-                epd_module = _load_epd7in3e()
-                
+            panel = get_panel('color')
+            if panel:
+                print("Hardware display detected, refreshing color panel...")
                 try:
-                    # Initialize display with proper error handling and retry logic
-                    if not self.display_initialized:
-                        print("First time initialization, cleaning up any previous state...")
-                        try:
-                            if epd_module:
-                                epd_module.epdconfig.module_exit(cleanup=True)
-                        except Exception as cleanup_error:
-                            print(f"Warning during cleanup: {cleanup_error}")
-                        
-                    print("Initializing display hardware...")
-                    print(f"Using epdconfig: {epd_module.epdconfig.__name__}")
-                    
-                    # Try display initialization with retry logic
-                    max_init_retries = 3
-                    init_success = False
-                    
-                    for attempt in range(max_init_retries):
-                        try:
-                            print(f"Display initialization attempt {attempt + 1}/{max_init_retries}")
-                            self.color_epd.init()
-                            init_success = True
-                            self.display_initialized = True
-                            print("✓ Display initialized successfully")
-                            break
-                        except Exception as init_error:
-                            print(f"✗ Initialization attempt {attempt + 1} failed: {init_error}")
-                            if attempt < max_init_retries - 1:
-                                print("Waiting 2 seconds before retry...")
-                                time.sleep(2)
-                                # Force cleanup between retries
-                                try:
-                                    if epd_module:
-                                        epd_module.epdconfig.module_exit(cleanup=True)
-                                        # Reinitialize the display object
-                                        self.color_epd = epd_module.EPD()
-                                        self.display_initialized = False
-                                except:
-                                    pass
-                            else:
-                                raise init_error
-                    
-                    if not init_success:
-                        raise Exception("Failed to initialize display after all retry attempts")
-                    
-                    print("Clearing display...")
-                    self.color_epd.Clear()
-                    print("✓ Display cleared")
-                    
-                    # Display the image
-                    print("Converting image to display buffer...")
-                    buffer = self.color_epd.getbuffer(image)
-                    print(f"✓ Buffer created, size: {len(buffer) if buffer else 'None'} bytes")
-                    
-                    print("Sending image to display...")
-                    self.color_epd.display(buffer)
-                    print("✓ Image sent to display")
-                    
-                    # Put display to sleep to save power
-                    print("Putting display to sleep...")
-                    self.color_epd.sleep()
-                    print("✓ Display in sleep mode")
-                    
+                    panel.show(image)
                     print("✓ Color display updated successfully")
-                    
-                except Exception as gpio_error:
-                    print(f"✗ GPIO/Display error: {gpio_error}")
-                    
-                    # Try to recover by reinitializing the entire display
-                    print("Attempting display recovery...")
-                    try:
-                        # Clean up completely
-                        if epd_module:
-                            epd_module.epdconfig.module_exit(cleanup=True)
-                        
-                        # Reinitialize the display object
-                        self.color_epd = epd_module.EPD() if epd_module else None
-                        self.display_initialized = False
-                        
-                        if self.color_epd:
-                            # Try initialization again
-                            self.color_epd.init()
-                            self.display_initialized = True
-                            print("✓ Display recovery successful")
-                            
-                            # Now try the display operation again
-                            self.color_epd.Clear()
-                            buffer = self.color_epd.getbuffer(image)
-                            self.color_epd.display(buffer)
-                            self.color_epd.sleep()
-                            print("✓ Color display updated successfully after recovery")
-                        else:
-                            raise Exception("Could not reinitialize display")
-                        
-                    except Exception as recovery_error:
-                        print(f"✗ Display recovery failed: {recovery_error}")
-                        # Save image as fallback
-                        filename = 'color_display_output_gpio_error.png'
-                        image.save(filename)
-                        print(f"✓ Image saved as {filename} due to GPIO error")
-                        raise Exception(f"Display hardware error: {gpio_error}")
+                except Exception as panel_error:
+                    filename = 'color_display_output_gpio_error.png'
+                    image.save(filename)
+                    print(f"✓ Image saved as {filename} due to display error")
+                    raise Exception(f"Display hardware error: {panel_error}")
             else:
-                # Save image for testing
                 filename = 'color_display_output.png'
                 image.save(filename)
                 print(f"✓ Color display mocked - image saved as {filename}")
@@ -1075,14 +895,3 @@ class DisplayService:
         # This should never be reached, but just in case
         if last_exception:
             raise last_exception
-
-    def cleanup(self):
-        """Clean up GPIO resources"""
-        try:
-            epd_module = _load_epd7in3e()
-            if epd_module:
-                epd_module.epdconfig.module_exit(cleanup=True)
-                self.display_initialized = False
-                print("Display GPIO cleanup completed")
-        except Exception as e:
-            print(f"Error during cleanup: {e}")
