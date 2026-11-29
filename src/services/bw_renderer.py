@@ -26,6 +26,7 @@ LARGE_PX = 23                 # ~ FreeMonoBold 12pt: 13.9 px advance (sketch ass
 MARGIN = 30
 CARD_Y, CARD_W, CARD_H = 65, 126, 138     # weather cards: title, icon, temperature, label
 BLACK, WHITE = 0, 255
+LABEL_PAD, LABEL_MIN_PX = 6, 12           # card label: side padding, smallest font size
 
 WEEKDAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
 WEEKDAYS_SHORT = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
@@ -50,7 +51,7 @@ def _box(x: int, y: int, w: int, h: int) -> Tuple[int, int, int, int]:
 def _temp_text(t_min: Any, t_max: Any) -> str:
     lo = str(int(round(float(t_min))))   # int(): no "-0" for values between -0.5 and 0
     hi = str(int(round(float(t_max))))
-    return f"{lo}°C" if lo == hi else f"{lo}-{hi}°"
+    return f"{lo}°C" if lo == hi else f"{lo}/{hi}°"   # "/": "-1-5°" would read badly
 
 
 # --- weather icons -----------------------------------------------------------------------------
@@ -58,16 +59,16 @@ def _temp_text(t_min: Any, t_max: Any) -> str:
 ICON_W, ICON_H = 48, 44
 LINE = 2
 
-# OpenWeather condition id -> (icon kind, German label of at most 10 characters)
+# OpenWeather condition id -> (icon kind, German label); a label wider than the card is drawn smaller
 _CONDITION_GROUPS = [
     (200, 232, "thunder", "Gewitter"),
-    (300, 321, "drizzle", "Niesel"),
+    (300, 321, "drizzle", "Nieseln"),
     (500, 501, "rain", "Regen"),
     (502, 504, "heavy_rain", "Starkregen"),
     (511, 511, "sleet", "Eisregen"),
     (520, 531, "shower", "Schauer"),
     (600, 602, "snow", "Schnee"),
-    (611, 616, "sleet", "Graupel"),
+    (611, 616, "sleet", "Schneeregen"),
     (620, 622, "snow", "Schnee"),
     (701, 701, "fog", "Dunst"),
     (711, 711, "fog", "Rauch"),
@@ -77,8 +78,8 @@ _CONDITION_GROUPS = [
     (751, 751, "fog", "Sand"),
     (761, 761, "fog", "Staub"),
     (762, 762, "fog", "Asche"),
-    (771, 771, "fog", "Böen"),
-    (781, 781, "fog", "Tornado"),
+    (771, 771, "wind", "Böen"),
+    (781, 781, "wind", "Tornado"),
     (801, 801, "partly", "Heiter"),
     (802, 802, "partly", "Wolkig"),
     (803, 803, "cloud", "Bewölkt"),
@@ -88,13 +89,15 @@ _CONDITION_GROUPS = [
 _ICON_CODE_IDS = {"01": 800, "02": 801, "03": 802, "04": 803, "09": 520, "10": 500, "11": 200, "13": 600, "50": 741}
 
 
-def weather_kind(condition_id: Any, icon: Any = None) -> Tuple[str, str]:
+def weather_kind(condition_id: Any, icon: Any = None, allow_night: bool = True) -> Tuple[str, str]:
     """Map an OpenWeather condition id (or, without one, the icon code) to (icon kind, label)
 
     The label comes only from this table, never from the free-text description, so it is
     always short enough for the card. Unknown conditions give ("none", "--").
+    allow_night=False ignores the night flag of the icon code: the HEUTE and MORGEN cards summarise a
+    whole day, whose first forecast slot is often a night one.
     """
-    night = str(icon or "").endswith("n")
+    night = allow_night and str(icon or "").endswith("n")
     try:
         cid = int(condition_id)
     except (TypeError, ValueError):
@@ -107,6 +110,8 @@ def weather_kind(condition_id: Any, icon: Any = None) -> Tuple[str, str]:
         if lo <= cid <= hi:
             if night and kind == "partly":
                 kind = "moon_cloud"
+            elif night and kind == "shower":
+                kind = "moon_shower"
             return kind, label
     return "none", "--"
 
@@ -197,6 +202,16 @@ def draw_weather_icon(draw: ImageDraw.ImageDraw, cx: int, top: int, kind: str) -
         _sun(draw, ox + 14, oy + 11, 7, 10, 13)
         _cloud(draw, ox + 13, oy + 9, 33, 21)
         _rain(draw, [ox + 20, ox + 29, ox + 38], oy + 35, 8)
+    elif kind == "moon_shower":
+        _moon(draw, ox + 14, oy + 11, 8)
+        _cloud(draw, ox + 13, oy + 9, 33, 21)
+        _rain(draw, [ox + 20, ox + 29, ox + 38], oy + 35, 8)
+    elif kind == "wind":
+        draw.line((ox + 6, oy + 14, ox + 33, oy + 14), fill=BLACK, width=LINE)
+        draw.arc((ox + 28, oy + 4, ox + 38, oy + 14), 180, 450, fill=BLACK, width=LINE)
+        draw.line((ox + 2, oy + 24, ox + 40, oy + 24), fill=BLACK, width=LINE)
+        draw.line((ox + 10, oy + 34, ox + 31, oy + 34), fill=BLACK, width=LINE)
+        draw.arc((ox + 26, oy + 34, ox + 36, oy + 44), 270, 540, fill=BLACK, width=LINE)
     elif kind == "thunder":
         _cloud(draw, ox + 5, oy + 1, 38, 24)
         draw.polygon([(ox + 27, oy + 27), (ox + 17, oy + 37), (ox + 23, oy + 37), (ox + 20, oy + 44),
@@ -216,15 +231,18 @@ def draw_weather_icon(draw: ImageDraw.ImageDraw, cx: int, top: int, kind: str) -
 
 
 def _weather_card(draw: ImageDraw.ImageDraw, x: int, title: str, t_min: Any, t_max: Any,
-                  condition_id: Any, icon: Any) -> None:
+                  condition_id: Any, icon: Any, allow_night: bool = True) -> None:
     y, card_w = CARD_Y, CARD_W
-    kind, label = weather_kind(condition_id, icon)
+    kind, label = weather_kind(condition_id, icon, allow_night)
     cx = x + card_w // 2
     draw.rectangle(_box(x, y, card_w, CARD_H), outline=BLACK)
     draw.text((cx, y + 20), title, font=_font(False, SMALL_PX), fill=BLACK, anchor="ms")
     draw_weather_icon(draw, cx, y + 30, kind)
     draw.text((cx, y + 100), _temp_text(t_min, t_max), font=_font(True, LARGE_PX), fill=BLACK, anchor="ms")
-    draw.text((cx, y + CARD_H - 15), label, font=_font(False, SMALL_PX), fill=BLACK, anchor="ms")
+    px = SMALL_PX     # never truncate or abbreviate: a wide label gets a smaller font instead
+    while px > LABEL_MIN_PX and _font(False, px).getlength(label) > card_w - 2 * LABEL_PAD:
+        px -= 1
+    draw.text((cx, y + CARD_H - 15), label, font=_font(False, px), fill=BLACK, anchor="ms")
 
 
 def _info_card(draw: ImageDraw.ImageDraw, x: int, title: str, lines: List[str]) -> None:
@@ -286,12 +304,12 @@ def render_bw_image(weather: Optional[Dict[str, Any]], events: Optional[List[Dic
     _weather_card(draw, xs[0], "JETZT", current, current,
                   weather.get('current_condition_id'), weather.get('current_icon'))
     _weather_card(draw, xs[1], "HEUTE", weather.get('today_min') or 0, weather.get('today_max') or 0,
-                  weather.get('today_condition_id'), weather.get('today_icon'))
+                  weather.get('today_condition_id'), weather.get('today_icon'), allow_night=False)
     if weather.get('tomorrow_min') is None or weather.get('tomorrow_max') is None:
         _info_card(draw, xs[2], "MORGEN", ["Keine", "Daten"])
     else:
         _weather_card(draw, xs[2], "MORGEN", weather.get('tomorrow_min'), weather.get('tomorrow_max'),
-                      weather.get('tomorrow_condition_id'), weather.get('tomorrow_icon'))
+                      weather.get('tomorrow_condition_id'), weather.get('tomorrow_icon'), allow_night=False)
 
     # 3. Details bar
     bar_x, bar_y, bar_w, bar_h = MARGIN, CARD_Y + CARD_H + 10, 420, 25
@@ -329,7 +347,7 @@ def render_bw_image(weather: Optional[Dict[str, Any]], events: Optional[List[Dic
         today = now_local.date()
         last_date: Optional[date] = None
         drawn = 0
-        for event in valid_events[:8]:
+        for i, event in enumerate(valid_events):
             start = event['start']
             all_day = bool(event.get('all_day'))
             if all_day:
@@ -338,7 +356,9 @@ def render_bw_image(weather: Optional[Dict[str, Any]], events: Optional[List[Dic
                 event_date = start.astimezone(DISPLAY_TZ).date()
             needs_header = event_date != last_date
             required = (28 if needs_header else 0) + 40
-            if y + required > bottom:
+            # keep room for the "+ N weitere..." line whenever events are left over
+            reserve = 22 if i < len(valid_events) - 1 else 0
+            if y + required + reserve > bottom:
                 break
             if needs_header:
                 draw.text((MARGIN, y + 16), _date_label(event_date, today), font=small_bold, fill=BLACK, anchor="ls")
@@ -362,8 +382,8 @@ def render_bw_image(weather: Optional[Dict[str, Any]], events: Optional[List[Dic
             y += 50
             drawn += 1
         remaining = len(valid_events) - drawn
-        if remaining > 0 and y + 4 < bottom:
-            draw.text((MARGIN, y + 4), f"+ {remaining} weitere...", font=small, fill=BLACK, anchor="ls")
+        if remaining > 0:
+            draw.text((MARGIN, y + 8), f"+ {remaining} weitere...", font=small, fill=BLACK, anchor="ls")
 
     # 5. Footer
     footer_y = H - 25
@@ -398,9 +418,9 @@ def sample_data(now: datetime) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
         'today_icon': "02d",
         'tomorrow_min': -1.0,
         'tomorrow_max': 5.0,
-        'tomorrow_description': "Schnee",
-        'tomorrow_condition_id': 601,
-        'tomorrow_icon': "13d",
+        'tomorrow_description': "Klarer Himmel",
+        'tomorrow_condition_id': 800,
+        'tomorrow_icon': "01n",   # first slot of the day is a night one; the card must still show a sun
         'location': "Berlin",
         'humidity': 81,
         'wind_speed': 4.3,
@@ -439,7 +459,8 @@ def render_icon_sheet() -> Image.Image:
     """One weather card per icon kind and label, three per row (documentation/layout check)"""
     samples = [(800, "01d"), (800, "01n"), (801, "02d"), (801, "02n"), (802, "03d"), (803, "04d"),
                (804, "04d"), (300, "09d"), (500, "10d"), (502, "10d"), (511, "13d"), (520, "09d"),
-               (200, "11d"), (600, "13d"), (611, "13d"), (741, "50d"), (701, "50d"), (None, None)]
+               (200, "11d"), (600, "13d"), (611, "13d"), (741, "50d"), (701, "50d"), (771, "50d"), (781, "50d"),
+               (521, "09n"), (None, None)]
     rows = (len(samples) + 2) // 3
     sheet = Image.new("1", (CANVAS_SIZE[0], rows * (CARD_H + 10) + 10), WHITE)
     draw = ImageDraw.Draw(sheet)

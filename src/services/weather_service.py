@@ -136,10 +136,10 @@ class WeatherService:
         most_common_weather = max(weather_counts, key=weather_counts.get)
         
         # Get the corresponding description and icon
-        weather_item = next(
-            (item['weather'][0] for item in day_data if item['weather'][0]['main'] == most_common_weather),
-            day_data[0]['weather'][0]
-        )
+        # prefer a daytime slot: the first slot of a UTC day is usually a night one ("01n")
+        matching = [item['weather'][0] for item in day_data if item['weather'][0]['main'] == most_common_weather]
+        weather_item = next((w for w in matching if str(w.get('icon', '')).endswith('d')),
+                            matching[0] if matching else day_data[0]['weather'][0])
         
         return {
             'temp_min': round(min(temps)),
