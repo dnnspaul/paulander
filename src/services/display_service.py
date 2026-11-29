@@ -202,7 +202,7 @@ class DisplayService:
             raise
 
     def _fetch_and_cache_data(self):
-        """Fetch fresh weather and calendar data from APIs and cache it"""
+        """Fetch fresh weather data from the API and cache it"""
         try:
             # Fetch enhanced weather data (current temp, today min/max, tomorrow forecast)
             print("Fetching enhanced weather data...")
@@ -266,46 +266,41 @@ class DisplayService:
                     'wind_speed': 0.0,
                     'timestamp': int(time.time())
                 }
-            if not self.cached_calendar_data:
-                self.cached_calendar_data = []
     
     def _fetch_calendar_data(self):
         """Fetch calendar events; failures are reported through calendar_error, never raised"""
         # Fetch calendar data
         print("Fetching calendar events...")
         self.calendar_error = None
+        cached = []
         try:
             events = self.calendar_service.get_upcoming_events(days_ahead=3)
-        except CalendarNotConfigured:
-            events = []
-            self.calendar_error = 'not_configured'
-            print("✗ Calendar not configured")
-        except CalendarError:
-            events = []
-            self.calendar_error = 'unreachable'
-            print("✗ Calendar not reachable")
-        except Exception as e:
-            events = []
-            self.calendar_error = 'unreachable'
-            print(f"✗ Calendar fetch failed: {type(e).__name__}")
-        
-        self.cached_calendar_data = []
-        
-        if events:
-            for event in events:
-                if len(self.cached_calendar_data) >= 6:
-                    break
-                event_start = event.get('start') if event else None
-                title = event.get('title', '') if event else ''
-                location = event.get('location', '') if event else ''
+            # no count cap: the renderer shows what fits and counts the rest as "+ N weitere..."
+            for event in events or []:
+                event_start = event.get('start')
+                title = event.get('title', '')
                 if event_start is None or not title:
                     continue
-                self.cached_calendar_data.append({
+                cached.append({
                     'title': title,
-                    'location': location or '',
+                    'location': event.get('location') or '',
                     'start': event_start,
                     'all_day': bool(event.get('all_day', False)),
                 })
+        except CalendarNotConfigured:
+            cached = []
+            self.calendar_error = 'not_configured'
+            print("✗ Calendar not configured")
+        except CalendarError:
+            cached = []
+            self.calendar_error = 'unreachable'
+            print("✗ Calendar not reachable")
+        except Exception as e:
+            cached = []
+            self.calendar_error = 'unreachable'
+            print(f"✗ Calendar fetch failed: {type(e).__name__}")
+        
+        self.cached_calendar_data = cached
 
         print(f"✓ Calendar cached: {len(self.cached_calendar_data)} events")
 
