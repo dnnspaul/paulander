@@ -1,6 +1,6 @@
 [Unit]
 Description=Paulander e-paper display
-After=network-online.target
+After=network-online.target time-sync.target
 Wants=network-online.target
 
 [Service]
@@ -10,7 +10,7 @@ WorkingDirectory=/root/paulander
 Environment=PYTHONUNBUFFERED=1
 Environment=FLASK_ENV=production
 SyslogIdentifier=paulander
-ExecStart=/root/.local/bin/uv run python run.py
+ExecStart=/root/.local/bin/uv run --frozen --extra rpi python run.py
 Restart=always
 RestartSec=10
 

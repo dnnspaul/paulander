@@ -140,20 +140,39 @@ systemctl enable --now paulander
 On a device that is already running (from a root shell, as above):
 
 ```bash
-cd /root/paulander
+cd /root/paulander && ( set -e
 systemctl stop paulander
-git ls-files --error-unmatch uv.lock >/dev/null 2>&1 || rm -f uv.lock   # only an old, untracked uv.lock blocks the pull
+git ls-files --error-unmatch uv.lock >/dev/null 2>&1 || { [ ! -e uv.lock ] || mv uv.lock uv.lock.pre-update; }   # only an old, untracked uv.lock blocks the pull
 git pull --recurse-submodules
+/root/.local/bin/uv sync --locked --extra rpi
 cp deploy/paulander.service /etc/systemd/system/
 systemctl daemon-reload
+systemctl start paulander
+)
+```
+
+The block stops at the first error and leaves the service stopped, so a failed pull
+or sync never starts the app on unchecked dependencies. The `mv` line only matters
+once, if you installed before `uv.lock` was committed; it never touches the tracked
+file. The service runs `uv run --frozen --extra rpi`, which uses the committed
+`uv.lock` exactly as it is (no re-resolving, no rewriting of the file) and keeps the
+Raspberry Pi GPIO packages installed.
+
+#### If the update fails
+
+The service is only stopped, so after fixing the cause (for example local edits that
+block `git pull`, or a dropped connection during the sync) run the block again. To go
+back to the previous version instead:
+
+```bash
+cd /root/paulander
+git checkout <previous-commit> && git submodule update --init
 /root/.local/bin/uv sync --locked --extra rpi
 systemctl start paulander
 ```
 
-The `rm` line only matters once, if you installed before `uv.lock` was committed; it
-never touches the tracked file. `uv run` syncs the environment to the committed
-`uv.lock` on its own, so the locked versions are installed at the next start even
-without the manual `uv sync`.
+If the old version has an older unit file, copy that one back from the same commit
+(`cp deploy/paulander.service /etc/systemd/system/ && systemctl daemon-reload`).
 
 ## Configuration
 
