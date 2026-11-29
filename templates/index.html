@@ -132,7 +132,8 @@
                 </div>
             </div>
             <div v-else-if="events && events.length === 0 && eventsError" class="text-center text-red-600 py-4">
-                Kalender nicht erreichbar
+                <span v-if="eventsError === 'not_configured'">Calendar not set up - configure it below</span>
+                <span v-else>Calendar unreachable</span>
             </div>
             <div v-else-if="events && events.length === 0" class="text-center text-gray-500 py-4">
                 No upcoming events found
@@ -255,7 +256,8 @@ createApp({
             } catch (error) {
                 console.error('Error loading events:', error);
                 this.events = [];
-                this.eventsError = true;
+                this.eventsError = (error.response && error.response.data && error.response.data.error === 'not_configured')
+                    ? 'not_configured' : 'unreachable';
             }
         },
         

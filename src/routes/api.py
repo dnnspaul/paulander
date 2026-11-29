@@ -3,7 +3,7 @@ from PIL import Image, ImageDraw
 from datetime import datetime
 import subprocess
 import os
-from src.services.calendar_service import CalendarService
+from src.services.calendar_service import CalendarService, CalendarNotConfigured
 from src.services.weather_service import WeatherService
 from src.services.config_service import ConfigService
 from src.services.display_service import DisplayService
@@ -61,6 +61,8 @@ def get_calendar_events():
     try:
         events = calendar_service.get_upcoming_events()
         return jsonify({'events': events})
+    except CalendarNotConfigured:
+        return jsonify({'error': 'not_configured'}), 409
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
