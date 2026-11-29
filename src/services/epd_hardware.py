@@ -86,6 +86,7 @@ class EPDBus:
         self._pins = pins
         self._open = False
         self._deadline: Optional[float] = None
+        self._armed_seconds: float = BUSY_TIMEOUT_S
         self._rst: Any = None
         self._dc: Any = None
         self._pwr: Any = None
@@ -128,7 +129,7 @@ class EPDBus:
         if pin == self.BUSY_PIN:
             value = self._busy.value
             if value == 0 and self._deadline is not None and time.monotonic() > self._deadline:
-                raise TimeoutError(f"BUSY (GPIO {self.BUSY_PIN}) still busy after {BUSY_TIMEOUT_S}s")
+                raise TimeoutError(f"BUSY (GPIO {self.BUSY_PIN}) still busy after {self._armed_seconds}s")
             return value
         return 0
 
@@ -164,6 +165,7 @@ class EPDBus:
                 dev.off()
 
     def arm_busy_timeout(self, seconds: float = BUSY_TIMEOUT_S) -> None:
+        self._armed_seconds = seconds
         self._deadline = time.monotonic() + seconds
 
     def disarm_busy_timeout(self) -> None:
@@ -233,6 +235,8 @@ class Panel:
 
     def _refresh_once(self, image: Image.Image) -> None:
         self.driver.epdconfig = self.bus          # defensive re-bind
+        if self.bus._rst is None:                 # a failed reset_hardware left the bus without devices
+            self.bus._create_devices()
         epd = self.driver.EPD()                   # reads *_PIN attributes from the bus
         try:
             self.bus.arm_busy_timeout()
@@ -287,7 +291,8 @@ def panel_status(kind: str) -> str:
     """'mock', 'unavailable', 'error' or 'active'"""
     if mock_mode():
         return 'mock'
-    panel = get_panel(kind)
+    # read-only: hardware construction is left to the refresh path
+    panel = _PANELS.get(kind)
     if panel is None:
         return 'unavailable'
     if panel.last_error:
