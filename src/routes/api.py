@@ -96,7 +96,7 @@ def refresh_display():
 def get_display_image(display_type):
     """Serve the latest rendered image for a display ('color' or 'bw')"""
     try:
-        if display_type != 'color':
+        if display_type not in ('color', 'bw'):
             return jsonify({'error': 'Invalid display type'}), 400
         path = display_service.get_output_image_path(display_type)
         if not path:
