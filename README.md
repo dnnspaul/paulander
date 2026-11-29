@@ -105,15 +105,19 @@ Then enable SPI1 as described in [Enable SPI0 and SPI1](#enable-spi0-and-spi1).
 git submodule update --init --recursive
 
 # Install dependencies (including Raspberry Pi GPIO support)
-uv sync --extra rpi
+sudo /root/.local/bin/uv sync --extra rpi
 
 # Copy environment file and configure
 cp .env.example .env
 # Edit .env with your API keys
 
 # Run the application
-uv run python run.py
+sudo /root/.local/bin/uv run python run.py
 ```
+
+On the device the checkout lives in root's home, the service runs as root and uv is
+installed for root only (`/root/.local/bin/uv`, not on sudo's PATH), so the uv commands
+below run through `sudo /root/.local/bin/uv`.
 
 ### Updating
 
@@ -123,7 +127,7 @@ On a device that is already running:
 sudo systemctl stop paulander      # use the name of your service
 rm -f uv.lock                      # an old, untracked uv.lock blocks the pull
 git pull
-uv sync --extra rpi
+sudo /root/.local/bin/uv sync --extra rpi
 sudo systemctl start paulander
 ```
 
@@ -164,8 +168,8 @@ For production use on Raspberry Pi, set `FLASK_ENV=production` in your `.env` fi
 With the service stopped, run on the Pi from the repo root:
 
 ```bash
-sudo uv run python scripts/dual_display_test.py both    # test pattern on both displays
-sudo uv run python scripts/dual_display_test.py layout  # B/W layout with sample data
+sudo /root/.local/bin/uv run python scripts/dual_display_test.py both    # test pattern on both displays
+sudo /root/.local/bin/uv run python scripts/dual_display_test.py layout  # B/W layout with sample data
 ```
 
 To look at the B/W layout without hardware: `uv run python -m src.services.bw_renderer`
