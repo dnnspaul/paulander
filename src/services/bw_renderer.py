@@ -24,6 +24,9 @@ FONT_BOLD = "DejaVuSansMono-Bold.ttf"
 SMALL_PX = 18                 # ~ FreeMono 9pt: 10.8 px advance (sketch assumes 11)
 LARGE_PX = 23                 # ~ FreeMonoBold 12pt: 13.9 px advance (sketch assumes 14)
 MARGIN = 30
+RULE_Y = 755                   # footer rule
+OVERFLOW_GAP = 21              # baseline of the "+ N weitere..." line below the last row
+OVERFLOW_LIMIT = RULE_Y - 7    # that baseline must stay above this
 CARD_Y, CARD_W, CARD_H = 65, 126, 138     # weather cards: title, icon, temperature, label
 BLACK, WHITE = 0, 255
 LABEL_PAD, LABEL_MIN_PX = 6, 12           # card label: side padding, smallest font size
@@ -356,9 +359,12 @@ def render_bw_image(weather: Optional[Dict[str, Any]], events: Optional[List[Dic
                 event_date = start.astimezone(DISPLAY_TZ).date()
             needs_header = event_date != last_date
             required = (28 if needs_header else 0) + 40
-            # keep room for the "+ N weitere..." line whenever events are left over
-            reserve = 22 if i < len(valid_events) - 1 else 0
-            if y + required + reserve > bottom:
+            # keep room for the "+ N weitere..." line only when events are left over
+            if i < len(valid_events) - 1:
+                fits = y + required + OVERFLOW_GAP <= OVERFLOW_LIMIT
+            else:
+                fits = y + required <= bottom
+            if not fits:
                 break
             if needs_header:
                 draw.text((MARGIN, y + 16), _date_label(event_date, today), font=small_bold, fill=BLACK, anchor="ls")
@@ -383,11 +389,11 @@ def render_bw_image(weather: Optional[Dict[str, Any]], events: Optional[List[Dic
             drawn += 1
         remaining = len(valid_events) - drawn
         if remaining > 0:
-            draw.text((MARGIN, y + 8), f"+ {remaining} weitere...", font=small, fill=BLACK, anchor="ls")
+            draw.text((MARGIN, y - 10 + OVERFLOW_GAP), f"+ {remaining} weitere...", font=small, fill=BLACK, anchor="ls")
 
     # 5. Footer
     footer_y = H - 25
-    draw.line((MARGIN, 755, W - MARGIN, 755), fill=BLACK)
+    draw.line((MARGIN, RULE_Y, W - MARGIN, RULE_Y), fill=BLACK)
     draw.text((MARGIN, footer_y), "PAULANDER", font=small, fill=BLACK, anchor="ls")
     if calendar_error != 'unreachable':   # the notice already shows the time of the last attempt
         hhmm = datetime.fromtimestamp(ts, DISPLAY_TZ).strftime("%H:%M")
