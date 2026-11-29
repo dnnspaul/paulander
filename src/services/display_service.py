@@ -101,7 +101,7 @@ class DisplayService:
     
     def refresh_display(self, display_type: str = 'both') -> Dict[str, Any]:
         """Refresh display(s); a panel type that is already refreshing is skipped, not queued"""
-        result = {'success': True, 'messages': [], 'already_running': False}
+        result = {'success': True, 'messages': [], 'refreshed': [], 'skipped': [], 'failed': []}
         
         for kind, label, update in (('color', 'Color', self.update_color_display),
                                     ('bw', 'B&W', self.update_bw_display)):
@@ -109,13 +109,15 @@ class DisplayService:
                 continue
             try:
                 update()
+                result['refreshed'].append(kind)
                 result['messages'].append(f'{label} display refreshed successfully')
             except RefreshAlreadyRunning:
                 result['success'] = False
-                result['already_running'] = True
+                result['skipped'].append(kind)
                 result['messages'].append(f'{label} display refresh already running')
             except Exception as e:
                 result['success'] = False
+                result['failed'].append(kind)
                 result['messages'].append(f'{label} display refresh failed: {str(e)}')
         
         return result
@@ -212,7 +214,7 @@ class DisplayService:
     
     def _save_png_atomic(self, image: Image.Image, path: str) -> None:
         """Write to a temp file and rename, so the web preview never reads a half-written PNG"""
-        # unique temp name: the scheduler and API instances may render at the same moment
+        # unique temp name, so a leftover temp file from a crashed run never collides
         fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(path) or '.', prefix=f"{os.path.basename(path)}.",
                                         suffix='.tmp')
         try:
