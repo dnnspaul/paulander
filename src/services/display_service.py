@@ -12,7 +12,7 @@ import time
 import random
 import re
 import pytz
-import httpx
+import httpx2 as httpx  # google-genai 3 raises httpx2 errors (httpx is no longer installed)
 from src.services.config_service import ConfigService
 from src.services.weather_service import WeatherService
 from src.services.calendar_service import CalendarService, CalendarError, CalendarNotConfigured
@@ -391,7 +391,8 @@ class DisplayService:
             # Configure the new Gemini client
             client = genai.Client(
                 api_key=gemini_api_key,
-                http_options=types.HttpOptions(timeout=300_000)
+                # google-genai 3 defaults to API v1; keep v1beta, which the configured models were chosen on
+                http_options=types.HttpOptions(timeout=300_000, api_version='v1beta')
             )
 
             print(f"Gemini client configured successfully")
