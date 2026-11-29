@@ -161,10 +161,9 @@ The block stops at the first failing command (each line runs only if the one bef
 succeeded) and leaves the service stopped, so a failed pull or sync never starts the
 app on unchecked dependencies. If the update-pending marker already exists (an earlier
 attempt failed), the block skips saving the rollback target, so a retry keeps the first
-one. The service runs
-`uv run --frozen --extra rpi`, which uses the committed `uv.lock` exactly as it is
-(no re-resolving, no rewriting of the file) and keeps the Raspberry Pi GPIO packages
-installed.
+one. The service runs `uv run --frozen --extra rpi`, which uses the committed `uv.lock`
+exactly as it is (no re-resolving, no rewriting of the file) and keeps the Raspberry Pi
+GPIO packages installed.
 
 #### If the update fails
 
@@ -212,8 +211,10 @@ systemctl start paulander ||
 echo "Upgrade failed - paulander is stopped, see the note below"
 ```
 
-If it fails, do not run it again. Go back by hand: restore the saved unit with
-`cp /root/paulander.service.pre-update /etc/systemd/system/paulander.service`, run
+If it fails, do not run it again right away. Go back by hand (after going back you
+can run the block again once the cause is fixed): stop the service with
+`systemctl stop paulander` (harmless when it is already stopped), restore the saved
+unit with `cp /root/paulander.service.pre-update /etc/systemd/system/paulander.service`, run
 `git checkout "$(cat /root/paulander.prev-commit)"`, `git submodule update --init`,
 `[ ! -e /root/uv.lock.pre-update ] || mv /root/uv.lock.pre-update uv.lock` (run it
 unconditionally: after the checkout `git status` looks clean even though the old lock
@@ -221,7 +222,9 @@ is gone), `systemctl daemon-reload`, `/root/.local/bin/uv sync --extra rpi` and
 `systemctl start paulander`. After a successful upgrade the normal update block above
 applies for the next update. Until that update has run, the saved rollback target is
 the pre-upgrade commit, which has no lock file: to go back to the old version in that
-time, use the manual steps above, not the rollback block.
+time, use the manual steps above, not the rollback block. After the first successful
+normal update you can delete `/root/uv.lock.pre-update` and
+`/root/paulander.service.pre-update`.
 
 ## Configuration
 

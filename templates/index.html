@@ -283,20 +283,24 @@ createApp({
 
         async refreshDisplay(type) {
             this.refreshing = type;
+            let failure = null;
             try {
                 const res = await axios.post('/api/display/refresh', { type });
                 if (res.data && res.data.success === false) {
-                    alert((res.data.messages || ['Refresh failed']).join('\n'));
+                    failure = (res.data.messages || ['Refresh failed']).join('\n');
                 }
                 await this.loadDisplayStatus();
                 this.imageVersion = Date.now();
             } catch (error) {
                 console.error('Error refreshing display:', error);
                 if (error.response && error.response.status === 409) {
-                    alert(error.response.data.error);
+                    failure = error.response.data.error;
+                } else {
+                    failure = 'Refresh failed: ' + ((error.response && error.response.data && error.response.data.error) || error.message);
                 }
             }
             this.refreshing = null;
+            if (failure) alert(failure);
         },
 
         reloadImages() {
