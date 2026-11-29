@@ -6,6 +6,7 @@ from typing import Dict, Any, List, Optional
 from io import BytesIO
 from google import genai
 from google.genai import types
+import tempfile
 import time
 import random
 import re
@@ -161,6 +162,7 @@ class DisplayService:
             if (current_time - self.last_api_fetch) >= self.API_CACHE_DURATION:
                 print("Fetching fresh data from APIs...")
                 self._fetch_and_cache_data()
+                self._fetch_calendar_data()
                 self.last_api_fetch = current_time
             else:
                 print("Using cached data (API cache still valid)")
@@ -185,9 +187,19 @@ class DisplayService:
     
     def _save_png_atomic(self, image: Image.Image, path: str) -> None:
         """Write to a temp file and rename, so the web preview never reads a half-written PNG"""
-        tmp_path = f"{path}.tmp"
-        image.save(tmp_path, format='PNG')
-        os.replace(tmp_path, path)
+        # unique temp name: the scheduler and API instances may render at the same moment
+        fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(path) or '.', prefix=f"{os.path.basename(path)}.",
+                                        suffix='.tmp')
+        try:
+            with os.fdopen(fd, 'wb') as f:
+                image.save(f, format='PNG')
+            os.replace(tmp_path, path)
+        except Exception:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
 
     def _fetch_and_cache_data(self):
         """Fetch fresh weather and calendar data from APIs and cache it"""
@@ -214,7 +226,13 @@ class DisplayService:
                 'tomorrow_min': weather.get('tomorrow_min'),
                 'tomorrow_max': weather.get('tomorrow_max'),
                 'tomorrow_description': translate_weather_description(tomorrow_desc)[:63] if tomorrow_desc else None,  # Translate if available
-                'location': weather.get('location', '')[:31],  # Limit to 31 chars
+                'current_condition_id': weather.get('current_condition_id'),
+                'current_icon': weather.get('current_icon'),
+                'today_condition_id': weather.get('today_condition_id'),
+                'today_icon': weather.get('today_icon'),
+                'tomorrow_condition_id': weather.get('tomorrow_condition_id'),
+                'tomorrow_icon': weather.get('tomorrow_icon'),
+                'location': (weather.get('location') or '')[:31],  # Limit to 31 chars
                 # Enhanced data for modern display (no icons)
                 'humidity': int(current_weather.get('humidity', 0)),
                 'wind_speed': float(current_weather.get('wind_speed', 0.0)),
@@ -226,40 +244,6 @@ class DisplayService:
             if self.cached_weather_data['tomorrow_min'] is not None:
                 print(f"  Tomorrow: {self.cached_weather_data['tomorrow_min']}-{self.cached_weather_data['tomorrow_max']}°C, {self.cached_weather_data['tomorrow_description']}")
             print(f"  Modern data: Humidity={self.cached_weather_data.get('humidity', 0)}%, Wind={self.cached_weather_data.get('wind_speed', 0)}m/s")
-            
-            # Fetch calendar data
-            print("Fetching calendar events...")
-            self.calendar_error = None
-            try:
-                events = self.calendar_service.get_upcoming_events(days_ahead=3)
-            except CalendarNotConfigured:
-                events = []
-                self.calendar_error = 'not_configured'
-                print("✗ Calendar not configured")
-            except CalendarError:
-                events = []
-                self.calendar_error = 'unreachable'
-                print("✗ Calendar not reachable")
-            
-            self.cached_calendar_data = []
-            
-            if events:
-                for event in events:
-                    if len(self.cached_calendar_data) >= 6:
-                        break
-                    event_start = event.get('start') if event else None
-                    title = event.get('title', '') if event else ''
-                    location = event.get('location', '') if event else ''
-                    if event_start is None or not title:
-                        continue
-                    self.cached_calendar_data.append({
-                        'title': title,
-                        'location': location or '',
-                        'start': event_start,
-                        'all_day': bool(event.get('all_day', False)),
-                    })
-
-            print(f"✓ Calendar cached: {len(self.cached_calendar_data)} events")
             
         except Exception as e:
             print(f"✗ Error fetching API data: {e}")
@@ -285,6 +269,46 @@ class DisplayService:
             if not self.cached_calendar_data:
                 self.cached_calendar_data = []
     
+    def _fetch_calendar_data(self):
+        """Fetch calendar events; failures are reported through calendar_error, never raised"""
+        # Fetch calendar data
+        print("Fetching calendar events...")
+        self.calendar_error = None
+        try:
+            events = self.calendar_service.get_upcoming_events(days_ahead=3)
+        except CalendarNotConfigured:
+            events = []
+            self.calendar_error = 'not_configured'
+            print("✗ Calendar not configured")
+        except CalendarError:
+            events = []
+            self.calendar_error = 'unreachable'
+            print("✗ Calendar not reachable")
+        except Exception as e:
+            events = []
+            self.calendar_error = 'unreachable'
+            print(f"✗ Calendar fetch failed: {type(e).__name__}")
+        
+        self.cached_calendar_data = []
+        
+        if events:
+            for event in events:
+                if len(self.cached_calendar_data) >= 6:
+                    break
+                event_start = event.get('start') if event else None
+                title = event.get('title', '') if event else ''
+                location = event.get('location', '') if event else ''
+                if event_start is None or not title:
+                    continue
+                self.cached_calendar_data.append({
+                    'title': title,
+                    'location': location or '',
+                    'start': event_start,
+                    'all_day': bool(event.get('all_day', False)),
+                })
+
+        print(f"✓ Calendar cached: {len(self.cached_calendar_data)} events")
+
     def generate_daily_image(self) -> Image.Image:
         """Generate AI image based on calendar events and weather"""
         print("=== Starting daily image generation ===")

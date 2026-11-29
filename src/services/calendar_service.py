@@ -35,7 +35,8 @@ class CalendarService:
             client = caldav.DAVClient(
                 url=url,
                 username=apple_id,
-                password=app_password
+                password=app_password,
+                timeout=30
             )
             return client
         except Exception as e:
@@ -121,6 +122,8 @@ class CalendarService:
             
             if failed_calendars == len(calendars):
                 raise CalendarError("every calendar search failed")
+            if failed_calendars:
+                print(f"✗ {failed_calendars}/{len(calendars)} calendars failed")
             
             # Sort by start time
             event_list.sort(key=lambda x: x['start'])
@@ -230,6 +233,6 @@ class CalendarService:
             return event_list
             
         except Exception as e:
-            print(f"Error fetching today's events: {e}")
+            print(f"Error fetching today's events: {type(e).__name__}")
             return []
 
