@@ -295,8 +295,9 @@ class DisplayService:
         self.calendar_attempt = int(time.time())
         cached = []
         try:
-            events = self.calendar_service.get_upcoming_events(days_ahead=3)
-            # no count cap: the renderer shows what fits and counts the rest as "+ N weitere..."
+            # Look two weeks ahead so the panel fills up; the renderer shows what fits and
+            # counts the rest as "+ N weitere..."
+            events = self.calendar_service.get_upcoming_events(days_ahead=14)
             for event in events or []:
                 event_start = event.get('start')
                 title = event.get('title', '')
