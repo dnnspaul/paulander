@@ -1,17 +1,15 @@
 # Paulander
 ## General
-Paulander is a flask app running on a Raspberry Pi Zero 2 W connected to an e-ink display (color display).
-To the raspberry pi is also a ESP32 NodeMCU connected via I2C. Checkout the PINOUT.md file for the exact pins.
-The ESP32 is connected to another e-ink display (black and white display).
+Paulander is a flask app running on a Raspberry Pi Zero 2 W that drives two e-ink displays directly over SPI:
+a 7.3" color display on SPI0 and a 7.5" black and white display on SPI1. See the "Wiring" section in README.md for the exact pins.
 
 The color display is used to show a daily AI-generated image (from Gemini)based on a prompt that includes the todays calendar events and the weather.
 The black and white display is used to show the weather and upcomingcalendar events.
 
-Paulander is supposed to be running at my girlfriends flat, so everything needs to be running very robust with automatic restarts in case of crashes.
+Paulander runs unattended, so everything needs to be very robust with automatic restarts in case of crashes.
 
 ## Hardware
 - Raspberry Pi Zero 2 WH [Amazon](https://amzn.to/3V2a7Xa)
-- ESP32 NodeMCU CP2102 [Amazon](https://amzn.to/3Vmwp6d)
 - Display 1: [Waveshare 7.5" black and white e-ink display (800x480](https://amzn.to/41QK9cH))
 - Display 2: [Waveshare 7.3" color e-ink display (800x480)](https://www.amazon.de/dp/B0D9K193FY)
 
@@ -23,7 +21,7 @@ Paulander is supposed to be running at my girlfriends flat, so everything needs 
 
 ## Software
 Paulander is a flask app serving a small web app to the end-user to setup the calendar authentication and set the weather location.
-The flask app serves the backend that will be used by VueJS in the frontend. The backend also handles the connection to the e-ink display and the I2C data transfer to the ESP32.
+The flask app serves the backend that will be used by VueJS in the frontend. The backend also drives both e-ink displays.
 The frontend is using TailwindCSS and VueJS. It's built for mobile first and should be responsive.
 The application should be started by `uv`.
 
@@ -38,9 +36,16 @@ The weather data is fetched from the OpenWeatherMap API. The user can set the lo
 The application will run bare-metal on the Raspberry Pi. DON'T START THE APP ON THE DEVELOPMENT MACHINE. I WILL COMMIT AND PUSH TO GITHUB AND THEN PULL IT TO THE RASPBERRY PI.
 
 ### Black and white display
-The display is fully refreshed every 30 minutes. Check out the linked documentation for finding out the best way to send the data to the display. The display is connected via SPI to the ESP32 and the ESP32 is connected via I2C to the Raspberry Pi. The Raspberry Pi connects to the iCloud and OpenWeatherMap API to get the data and sends it to the ESP32. The ESP32 then renders the data and sends it to the display.
+The display is fully refreshed every 30 minutes (at :00 and :30). The Raspberry Pi fetches the data from iCloud and OpenWeatherMap,
+renders the layout with Pillow (`src/services/bw_renderer.py`, portrait 480x800, rotated to the panel's 800x480) and sends it
+with the Waveshare `epd7in5_V2` driver over SPI1. `uv run python -m src.services.bw_renderer` renders the layout with sample data
+to `bw_sample.png` without any hardware.
 
-There is an example sketch in the sketch folder that shows how to send the data to the display.
+### Display hardware
+Both displays are driven from one process through `src/services/epd_hardware.py`. The Waveshare `epdconfig` module claims GPIO pins
+at import time and is shared by all drivers, so it is replaced by a stub before the drivers are imported, and every driver module
+gets its own `EPDBus` (own gpiozero pins, own spidev device). Never import `waveshare_epd.epdconfig` directly. A process-wide lock
+makes sure only one display refreshes at a time. `FORCE_MOCK_DISPLAY=true` skips the hardware and only writes the PNGs.
 
 ### Color display
 The display is refreshed every 24 hours at 06:00 in the morning. For now use an example image or generate one, we will care about that later.
