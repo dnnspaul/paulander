@@ -1,3 +1,19 @@
 .claude/
 waveshare-epaper/**
 .DS_Store
+# secrets and runtime config
+/.env
+/config.json
+/config.json.bak
+
+# runtime output written to the working directory
+/*.png
+/*.png.tmp
+/last_refresh_*.txt
+/.lgd-nfy*
+
+# tooling
+__pycache__/
+.venv/
+.ruff_cache/
+/.pi/
