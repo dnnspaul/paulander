@@ -7,6 +7,7 @@ from io import BytesIO
 from google import genai
 from google.genai import types
 import tempfile
+import threading
 import time
 import random
 import re
@@ -20,6 +21,10 @@ from src.services.epd_hardware import get_panel, panel_status
 from src.services.bw_renderer import render_bw_image, to_panel_image
 
 BW_PREVIEW_FILE = 'bw_display.png'
+
+# One in-flight refresh per panel type, shared by the API and scheduler instances: a second
+# Gemini generation on a small device costs money and memory and gains nothing.
+_REFRESH_GUARDS = {'color': threading.Lock(), 'bw': threading.Lock()}
 
 class DisplayService:
     def __init__(self):
@@ -35,6 +40,7 @@ class DisplayService:
         self.cached_weather_data = None
         self.cached_calendar_data = None
         self.calendar_error: Optional[str] = None  # None, 'unreachable' or 'not_configured'
+        self.calendar_attempt: Optional[int] = None  # time of the last calendar fetch
         self.last_api_fetch = 0
         self.API_CACHE_DURATION = 1500  # 25 min: every :00/:30 run fetches fresh data
         
@@ -90,24 +96,26 @@ class DisplayService:
             pass
     
     def refresh_display(self, display_type: str = 'both') -> Dict[str, Any]:
-        """Refresh display(s)"""
-        result = {'success': True, 'messages': []}
+        """Refresh display(s); a panel type that is already refreshing is skipped, not queued"""
+        result = {'success': True, 'messages': [], 'already_running': False}
         
-        if display_type in ['color', 'both']:
+        for kind, label, update in (('color', 'Color', self.update_color_display),
+                                    ('bw', 'B&W', self.update_bw_display)):
+            if display_type not in (kind, 'both'):
+                continue
+            if not _REFRESH_GUARDS[kind].acquire(blocking=False):
+                result['success'] = False
+                result['already_running'] = True
+                result['messages'].append(f'{label} display refresh already running')
+                continue
             try:
-                self.update_color_display()
-                result['messages'].append('Color display refreshed successfully')
+                update()
+                result['messages'].append(f'{label} display refreshed successfully')
             except Exception as e:
                 result['success'] = False
-                result['messages'].append(f'Color display refresh failed: {str(e)}')
-        
-        if display_type in ['bw', 'both']:
-            try:
-                self.update_bw_display()
-                result['messages'].append('B&W display refreshed successfully')
-            except Exception as e:
-                result['success'] = False
-                result['messages'].append(f'B&W display refresh failed: {str(e)}')
+                result['messages'].append(f'{label} display refresh failed: {str(e)}')
+            finally:
+                _REFRESH_GUARDS[kind].release()
         
         return result
     
@@ -168,7 +176,7 @@ class DisplayService:
                 print("Using cached data (API cache still valid)")
 
             portrait = render_bw_image(self.cached_weather_data, self.cached_calendar_data, datetime.now(pytz.UTC),
-                                      calendar_error=self.calendar_error)
+                                      calendar_error=self.calendar_error, calendar_attempt=self.calendar_attempt)
             self._save_png_atomic(portrait, BW_PREVIEW_FILE)
             print(f"✓ B&W image rendered ({portrait.size[0]}x{portrait.size[1]}) and saved as {BW_PREVIEW_FILE}")
 
@@ -212,6 +220,12 @@ class DisplayService:
             print("Fetching current weather details for modern display...")
             current_weather = self.weather_service.get_current_weather()
             
+            if (weather.get('error') or current_weather.get('error')
+                    or not weather.get('location') or weather.get('location') == 'Unknown'):
+                # the weather service returns a zero-filled dict instead of raising: never cache
+                # that as fresh data, keep the previous cache (and its timestamp) if there is one
+                raise RuntimeError("weather service returned an error result")
+            
             # Translate weather descriptions to German before caching
             current_desc = weather.get('current_description', 'N/A')
             today_desc = weather.get('today_description', 'N/A')
@@ -250,28 +264,17 @@ class DisplayService:
             import traceback
             print(f"Full traceback: {traceback.format_exc()}")
             
-            # Use fallback data if APIs fail - with German translations
-            if not self.cached_weather_data:
-                self.cached_weather_data = {
-                    'current_temperature': 0.0,
-                    'current_description': translate_weather_description('Weather unavailable'),
-                    'today_min': 0.0,
-                    'today_max': 0.0,
-                    'today_description': translate_weather_description('Data unavailable'),
-                    'tomorrow_min': None,
-                    'tomorrow_max': None,
-                    'tomorrow_description': translate_weather_description('No forecast available'),
-                    'location': '',
-                    'humidity': 0,
-                    'wind_speed': 0.0,
-                    'timestamp': int(time.time())
-                }
+            # Keep the previous cache with its old timestamp so the panel shows its real age;
+            # without one the renderer shows "Keine Daten" instead of made-up values.
+            if self.cached_weather_data:
+                print("Keeping previously cached weather data")
     
     def _fetch_calendar_data(self):
         """Fetch calendar events; failures are reported through calendar_error, never raised"""
         # Fetch calendar data
         print("Fetching calendar events...")
         self.calendar_error = None
+        self.calendar_attempt = int(time.time())
         cached = []
         try:
             events = self.calendar_service.get_upcoming_events(days_ahead=3)

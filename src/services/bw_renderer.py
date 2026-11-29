@@ -271,11 +271,14 @@ def _date_label(event_date: date, today: date) -> str:
 
 
 def render_bw_image(weather: Optional[Dict[str, Any]], events: Optional[List[Dict[str, Any]]], now: datetime,
-                    calendar_error: Optional[str] = None) -> Image.Image:
+                    calendar_error: Optional[str] = None, calendar_attempt: Optional[int] = None) -> Image.Image:
     """Draw the portrait 480x800 layout (mode "1")
 
     calendar_error: None, 'unreachable' or 'not_configured'; replaces the events list with a notice.
+    calendar_attempt: epoch seconds of the calendar fetch, shown as "Letzter Versuch" (default: now).
+    Empty weather (no data ever fetched) is drawn as "Keine Daten" cards.
     """
+    no_weather = not weather
     weather = weather or {}
     events = events or []
     if now.tzinfo is None:
@@ -303,16 +306,20 @@ def render_bw_image(weather: Optional[Dict[str, Any]], events: Optional[List[Dic
     # 2. Weather cards
     card_w = CARD_W
     xs = [MARGIN, MARGIN + card_w + 20, MARGIN + 2 * card_w + 40]
-    current = weather.get('current_temperature') or 0
-    _weather_card(draw, xs[0], "JETZT", current, current,
-                  weather.get('current_condition_id'), weather.get('current_icon'))
-    _weather_card(draw, xs[1], "HEUTE", weather.get('today_min') or 0, weather.get('today_max') or 0,
-                  weather.get('today_condition_id'), weather.get('today_icon'), allow_night=False)
-    if weather.get('tomorrow_min') is None or weather.get('tomorrow_max') is None:
-        _info_card(draw, xs[2], "MORGEN", ["Keine", "Daten"])
+    if no_weather:
+        for x, title in zip(xs, ("JETZT", "HEUTE", "MORGEN")):
+            _info_card(draw, x, title, ["Keine", "Daten"])
     else:
-        _weather_card(draw, xs[2], "MORGEN", weather.get('tomorrow_min'), weather.get('tomorrow_max'),
-                      weather.get('tomorrow_condition_id'), weather.get('tomorrow_icon'), allow_night=False)
+        current = weather.get('current_temperature') or 0
+        _weather_card(draw, xs[0], "JETZT", current, current,
+                      weather.get('current_condition_id'), weather.get('current_icon'))
+        _weather_card(draw, xs[1], "HEUTE", weather.get('today_min') or 0, weather.get('today_max') or 0,
+                      weather.get('today_condition_id'), weather.get('today_icon'), allow_night=False)
+        if weather.get('tomorrow_min') is None or weather.get('tomorrow_max') is None:
+            _info_card(draw, xs[2], "MORGEN", ["Keine", "Daten"])
+        else:
+            _weather_card(draw, xs[2], "MORGEN", weather.get('tomorrow_min'), weather.get('tomorrow_max'),
+                          weather.get('tomorrow_condition_id'), weather.get('tomorrow_icon'), allow_night=False)
 
     # 3. Details bar
     bar_x, bar_y, bar_w, bar_h = MARGIN, CARD_Y + CARD_H + 10, 420, 25
@@ -327,7 +334,8 @@ def render_bw_image(weather: Optional[Dict[str, Any]], events: Optional[List[Dic
     ts = int(weather.get('timestamp') or now.timestamp())
     minutes = max(0, (int(now.timestamp()) - ts) // 60)
     age = f"vor {minutes}m" if minutes < 60 else f"vor {minutes // 60}h"
-    draw.text((bar_x + bar_w - 100, base), age, font=small, fill=BLACK, anchor="ls")
+    if not no_weather:
+        draw.text((bar_x + bar_w - 100, base), age, font=small, fill=BLACK, anchor="ls")
 
     # 4. Events
     draw.text((MARGIN, bar_y + 65), "TERMINE", font=large_bold, fill=BLACK, anchor="ls")
@@ -340,7 +348,7 @@ def render_bw_image(weather: Optional[Dict[str, Any]], events: Optional[List[Dic
             draw.text((W // 2, y + 26), "Kalender nicht eingerichtet", font=small_bold, fill=BLACK, anchor="ms")
             draw.text((W // 2, y + 48), "Bitte im Webinterface einrichten", font=small, fill=BLACK, anchor="ms")
         else:
-            attempt = datetime.fromtimestamp(ts, DISPLAY_TZ).strftime("%H:%M")
+            attempt = datetime.fromtimestamp(calendar_attempt or int(now.timestamp()), DISPLAY_TZ).strftime("%H:%M")
             draw.text((W // 2, y + 26), "Kalender nicht erreichbar", font=small_bold, fill=BLACK, anchor="ms")
             draw.text((W // 2, y + 48), f"Letzter Versuch {attempt}", font=small, fill=BLACK, anchor="ms")
     elif not valid_events:
@@ -502,11 +510,16 @@ def main(argv: List[str]) -> int:
     error_path = out.with_name(out.stem + "_calendar_error.png")
     error.save(error_path)
 
+    weather_error = render_bw_image(None, events, now)
+    weather_error_path = out.with_name(out.stem + "-weather-error.png")
+    weather_error.save(weather_error_path)
+
     icons = render_icon_sheet()
     icons_path = out.with_name(out.stem + "_icons.png")
     icons.save(icons_path)
 
     for path, image in ((out, full), (empty_path, empty), (panel_path, panel), (error_path, error),
+                        (weather_error_path, weather_error),
                         (icons_path, icons)):
         print(f"✓ {path} ({image.size[0]}x{image.size[1]})")
     return 0

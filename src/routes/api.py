@@ -90,6 +90,8 @@ def refresh_display():
     try:
         display_type = request.get_json().get('type', 'both')
         result = display_service.refresh_display(display_type)
+        if result.get('already_running'):
+            return jsonify({'error': 'A refresh is already running, please wait for it to finish'}), 409
         return jsonify(result)
     except Exception as e:
         return jsonify({'error': str(e)}), 500
