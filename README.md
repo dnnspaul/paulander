@@ -140,6 +140,7 @@ systemctl enable --now paulander
 On a device that is already running (from a root shell, as above):
 
 ```bash
+cd /root/paulander
 systemctl stop paulander
 git ls-files --error-unmatch uv.lock >/dev/null 2>&1 || rm -f uv.lock   # only an old, untracked uv.lock blocks the pull
 git pull --recurse-submodules
