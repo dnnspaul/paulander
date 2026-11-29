@@ -22,6 +22,15 @@ from src.services.bw_renderer import render_bw_image, to_panel_image
 
 BW_PREVIEW_FILE = 'bw_display.png'
 
+# Gemini models for the daily color image. Chosen for cost: the prompt-writing step is easy,
+# so the lite model is enough; the image model receives a finished, detailed prompt, so it
+# needs only minimal thinking (thinking tokens are billed).
+PROMPT_MODEL = "gemini-3.5-flash-lite"
+PROMPT_THINKING_LEVEL = types.ThinkingLevel.MEDIUM
+IMAGE_MODEL = "gemini-nano-banana-2.1"
+IMAGE_THINKING_LEVEL = types.ThinkingLevel.MINIMAL
+IMAGE_SIZE = "1K"
+
 # How far ahead the B/W panel looks for events. Wider than the web UI's list (7 days) on
 # purpose: the panel shows what fits and counts the rest as "+ N weitere...".
 BW_CALENDAR_DAYS_AHEAD = 14
@@ -352,6 +361,21 @@ class DisplayService:
         print("✓ AI image generation completed successfully")
         return result
     
+    @staticmethod
+    def _log_gemini_usage(step: str, response) -> None:
+        """Log token counts of one Gemini call (no content), to compute real cost from the journal"""
+        usage = getattr(response, 'usage_metadata', None)
+        if usage is None:
+            print(f"Gemini usage ({step}): not reported")
+            return
+        print(
+            f"Gemini usage ({step}): "
+            f"prompt_tokens={getattr(usage, 'prompt_token_count', None)} "
+            f"candidates_tokens={getattr(usage, 'candidates_token_count', None)} "
+            f"thoughts_tokens={getattr(usage, 'thoughts_token_count', None)} "
+            f"total_tokens={getattr(usage, 'total_token_count', None)}"
+        )
+
     def _generate_gemini_image(self, weather_summary: str, events: List[Dict]) -> Image.Image:
         """Generate image using Gemini API with two-step process"""
         gemini_api_key = self.config_service.get('gemini_api_key')
@@ -359,9 +383,9 @@ class DisplayService:
         print(f"Weather summary: {weather_summary}")
         print(f"Events count: {len(events)}")
         
-        # Step 1: Generate detailed prompt using Gemini 3.5 Flash
+        # Step 1: Generate detailed prompt using the prompt model
         prompt_generation_text = self._create_prompt_generation_request(weather_summary, events)
-        print(f"Step 1: Generating detailed prompt with Gemini 3.5 Flash...")
+        print(f"Step 1: Generating detailed prompt with {PROMPT_MODEL}...")
         
         try:
             # Configure the new Gemini client
@@ -373,33 +397,36 @@ class DisplayService:
             print(f"Gemini client configured successfully")
             
             # Generate the detailed prompt with retry logic
-            print(f"Calling Gemini 3.5 Flash for prompt generation...")
+            print(f"Calling {PROMPT_MODEL} for prompt generation...")
             prompt_response = self._retry_gemini_api_call(
                 client.models.generate_content,
-                model="gemini-3.5-flash",
+                model=PROMPT_MODEL,
                 contents=[prompt_generation_text],
                 config=types.GenerateContentConfig(
-                    thinking_config=types.ThinkingConfig(thinking_level="high")
+                    thinking_config=types.ThinkingConfig(thinking_level=PROMPT_THINKING_LEVEL)
                 )
             )
             
+            self._log_gemini_usage("prompt", prompt_response)
             detailed_prompt = prompt_response.text.strip()
             print(f"✓ Step 1 completed - Generated prompt: {detailed_prompt}")
             
             # Step 2: Generate image using the detailed prompt with retry logic
-            print(f"Step 2: Generating image with Gemini 3.1 Flash Image (Nano Banana 2)...")
+            print(f"Step 2: Generating image with {IMAGE_MODEL}...")
             print(f"Using prompt: {detailed_prompt[:100]}...")
             
             image_response = self._retry_gemini_api_call(
                 client.models.generate_content,
-                model="gemini-3.1-flash-image",
+                model=IMAGE_MODEL,
                 contents=[detailed_prompt],
                 config=types.GenerateContentConfig(
-                    image_config=types.ImageConfig(image_size="1K")
+                    image_config=types.ImageConfig(image_size=IMAGE_SIZE),
+                    thinking_config=types.ThinkingConfig(thinking_level=IMAGE_THINKING_LEVEL)
                 )
             )
             
             print(f"✓ Gemini API call completed, processing response...")
+            self._log_gemini_usage("image", image_response)
             print(f"Response object type: {type(image_response)}")
             print(f"Response candidates count: {len(image_response.candidates) if hasattr(image_response, 'candidates') else 'No candidates'}")
             
