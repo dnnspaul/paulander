@@ -137,52 +137,82 @@ systemctl enable --now paulander
 
 ### Updating
 
-On a device that is already running (from a root shell, as above):
+On a device that is already running a version with a committed `uv.lock` and
+`deploy/paulander.service` (from a root shell, as above):
 
 ```bash
-cd /root/paulander && ( set -e
-systemctl stop paulander
-git rev-parse HEAD > /root/paulander.prev-commit   # rollback target
-[ ! -e /etc/systemd/system/paulander.service ] || cp /etc/systemd/system/paulander.service /root/paulander.service.pre-update
-git ls-files --error-unmatch uv.lock >/dev/null 2>&1 || { [ ! -e uv.lock ] || mv uv.lock uv.lock.pre-update; }   # only an old, untracked uv.lock blocks the pull
-git pull --recurse-submodules
-/root/.local/bin/uv sync --locked --extra rpi
-cp deploy/paulander.service /etc/systemd/system/
-systemctl daemon-reload
-systemctl start paulander
-) || echo "Update failed - paulander is stopped, see 'If the update fails'"
+cd /root/paulander &&
+systemctl stop paulander &&
+{ [ -e /root/paulander.update-pending ] ||   # a retry keeps the first rollback target
+  { git rev-parse HEAD > /root/paulander.prev-commit &&
+    cp /etc/systemd/system/paulander.service /root/paulander.service.pre-update &&
+    touch /root/paulander.update-pending; }; } &&
+git checkout main &&
+git pull --recurse-submodules &&
+/root/.local/bin/uv sync --locked --extra rpi &&
+cp deploy/paulander.service /etc/systemd/system/ &&
+systemctl daemon-reload &&
+systemctl start paulander &&
+rm -f /root/paulander.update-pending ||
+echo "Update failed - paulander is stopped, see 'If the update fails'"
 ```
 
-The block stops at the first error and leaves the service stopped, so a failed pull
-or sync never starts the app on unchecked dependencies. The `mv` line only matters
-once, if you installed before `uv.lock` was committed; it never touches the tracked
-file. The service runs `uv run --frozen --extra rpi`, which uses the committed
-`uv.lock` exactly as it is (no re-resolving, no rewriting of the file) and keeps the
-Raspberry Pi GPIO packages installed.
+The block stops at the first failing command (each line runs only if the one before succeeded) and leaves the service stopped, so a failed pull
+or sync never starts the app on unchecked dependencies. The service runs
+`uv run --frozen --extra rpi`, which uses the committed `uv.lock` exactly as it is
+(no re-resolving, no rewriting of the file) and keeps the Raspberry Pi GPIO packages
+installed.
 
 #### If the update fails
 
 The service is only stopped, so after fixing the cause (for example local edits that
-block `git pull`, or a dropped connection during the sync) run the block again. To go
-back to the previous version instead (the update block saved its commit, the old
-`uv.lock` and the old unit file):
+block `git pull`, or a dropped connection during the sync) run the block again; it
+keeps the rollback target of the first attempt. To go back to the previous version
+instead (the update block saved its commit and the old unit file):
 
 ```bash
-cd /root/paulander
-systemctl stop paulander
-git checkout "$(cat /root/paulander.prev-commit)" && git submodule update --init
-[ ! -e uv.lock.pre-update ] || mv uv.lock.pre-update uv.lock
-[ ! -e /root/paulander.service.pre-update ] || cp /root/paulander.service.pre-update /etc/systemd/system/paulander.service
-systemctl daemon-reload
-/root/.local/bin/uv sync --extra rpi
-systemctl start paulander
+cd /root/paulander &&
+systemctl stop paulander &&
+git checkout "$(cat /root/paulander.prev-commit)" &&
+git submodule update --init &&
+cp /root/paulander.service.pre-update /etc/systemd/system/paulander.service &&
+systemctl daemon-reload &&
+/root/.local/bin/uv sync --locked --extra rpi &&
+systemctl start paulander &&
+rm -f /root/paulander.update-pending ||
+echo "Rollback failed - paulander is stopped"
 ```
 
-The sync deliberately has no `--locked`: an older version may not track a `uv.lock`
-at all (and then has no `deploy/` unit file either, which is why the unit is restored
-from the backup); with a tracked lock it still installs exactly what the lock says.
-This leaves the checkout on a detached commit, so run `git checkout main` before the
-next update, otherwise `git pull` fails.
+The next update returns to `main` by itself.
+
+### Upgrading from a version without uv.lock
+
+One-time, only for a device that still runs a version from before `uv.lock` and
+`deploy/paulander.service` were committed. The old, untracked `uv.lock` would block
+the pull, so move it aside first:
+
+```bash
+cd /root/paulander &&
+systemctl stop paulander &&
+git rev-parse HEAD > /root/paulander.prev-commit &&
+cp /etc/systemd/system/paulander.service /root/paulander.service.pre-update &&
+mv uv.lock /root/uv.lock.pre-update &&
+git checkout main &&
+git pull --recurse-submodules &&
+cp deploy/paulander.service /etc/systemd/system/ &&
+systemctl daemon-reload &&
+/root/.local/bin/uv sync --locked --extra rpi &&
+systemctl start paulander ||
+echo "Upgrade failed - paulander is stopped, see the note below"
+```
+
+If it fails, do not run it again. Go back by hand: restore the saved unit with
+`cp /root/paulander.service.pre-update /etc/systemd/system/paulander.service`, run
+`git checkout "$(cat /root/paulander.prev-commit)"`, `git submodule update --init`,
+`mv /root/uv.lock.pre-update uv.lock` (if `git status` shows that file missing or
+changed), `systemctl daemon-reload`, `/root/.local/bin/uv sync --extra rpi` and
+`systemctl start paulander`. After a successful upgrade the normal update block above
+applies.
 
 ## Configuration
 
@@ -223,6 +253,6 @@ With the service stopped, run on the Pi from a root shell in the repo root:
 ```
 
 To look at the B/W layout without hardware: `uv run --frozen --extra rpi python -m src.services.bw_renderer`
-writes `bw_sample.png`, `bw_sample-empty.png`, `bw_sample-panel.png` and
-`bw_sample_calendar_error.png`.
+writes `bw_sample.png`, `bw_sample-empty.png`, `bw_sample-panel.png`,
+`bw_sample_calendar_error.png` and `bw_sample-weather-error.png`.
 The extra sample `bw_sample_icons.png` shows every weather icon once.
