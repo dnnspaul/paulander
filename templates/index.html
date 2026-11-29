@@ -284,7 +284,10 @@ createApp({
         async refreshDisplay(type) {
             this.refreshing = type;
             try {
-                await axios.post('/api/display/refresh', { type });
+                const res = await axios.post('/api/display/refresh', { type });
+                if (res.data && res.data.success === false) {
+                    alert((res.data.messages || ['Refresh failed']).join('\n'));
+                }
                 await this.loadDisplayStatus();
                 this.imageVersion = Date.now();
             } catch (error) {

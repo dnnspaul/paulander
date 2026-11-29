@@ -143,7 +143,7 @@ On a device that is already running a version with a committed `uv.lock` and
 ```bash
 cd /root/paulander &&
 systemctl stop paulander &&
-{ [ -e /root/paulander.update-pending ] ||   # a retry keeps the first rollback target
+{ [ -e /root/paulander.update-pending ] ||
   { git rev-parse HEAD > /root/paulander.prev-commit &&
     cp /etc/systemd/system/paulander.service /root/paulander.service.pre-update &&
     touch /root/paulander.update-pending; }; } &&
@@ -157,8 +157,11 @@ rm -f /root/paulander.update-pending ||
 echo "Update failed - paulander is stopped, see 'If the update fails'"
 ```
 
-The block stops at the first failing command (each line runs only if the one before succeeded) and leaves the service stopped, so a failed pull
-or sync never starts the app on unchecked dependencies. The service runs
+The block stops at the first failing command (each line runs only if the one before
+succeeded) and leaves the service stopped, so a failed pull or sync never starts the
+app on unchecked dependencies. If the update-pending marker already exists (an earlier
+attempt failed), the block skips saving the rollback target, so a retry keeps the first
+one. The service runs
 `uv run --frozen --extra rpi`, which uses the committed `uv.lock` exactly as it is
 (no re-resolving, no rewriting of the file) and keeps the Raspberry Pi GPIO packages
 installed.
@@ -189,7 +192,10 @@ The next update returns to `main` by itself.
 
 One-time, only for a device that still runs a version from before `uv.lock` and
 `deploy/paulander.service` were committed. The old, untracked `uv.lock` would block
-the pull, so move it aside first:
+the pull, so move it aside first. This assumes the app already runs as
+`paulander.service`; if it does not, install the unit as described in "Run as a
+service" first (and stop the app the way you started it), otherwise `systemctl stop`
+fails and the block aborts.
 
 ```bash
 cd /root/paulander &&
@@ -209,10 +215,13 @@ echo "Upgrade failed - paulander is stopped, see the note below"
 If it fails, do not run it again. Go back by hand: restore the saved unit with
 `cp /root/paulander.service.pre-update /etc/systemd/system/paulander.service`, run
 `git checkout "$(cat /root/paulander.prev-commit)"`, `git submodule update --init`,
-`mv /root/uv.lock.pre-update uv.lock` (if `git status` shows that file missing or
-changed), `systemctl daemon-reload`, `/root/.local/bin/uv sync --extra rpi` and
+`[ ! -e /root/uv.lock.pre-update ] || mv /root/uv.lock.pre-update uv.lock` (run it
+unconditionally: after the checkout `git status` looks clean even though the old lock
+is gone), `systemctl daemon-reload`, `/root/.local/bin/uv sync --extra rpi` and
 `systemctl start paulander`. After a successful upgrade the normal update block above
-applies.
+applies for the next update. Until that update has run, the saved rollback target is
+the pre-upgrade commit, which has no lock file: to go back to the old version in that
+time, use the manual steps above, not the rollback block.
 
 ## Configuration
 
