@@ -83,8 +83,12 @@ def _date_label(event_date: date, today: date) -> str:
     return f"{wd}, {dm}{event_date.year}"
 
 
-def render_bw_image(weather: Optional[Dict[str, Any]], events: Optional[List[Dict[str, Any]]], now: datetime) -> Image.Image:
-    """Draw the portrait 480x800 layout (mode "1")"""
+def render_bw_image(weather: Optional[Dict[str, Any]], events: Optional[List[Dict[str, Any]]], now: datetime,
+                    calendar_error: Optional[str] = None) -> Image.Image:
+    """Draw the portrait 480x800 layout (mode "1")
+
+    calendar_error: None, 'unreachable' or 'not_configured'; replaces the events list with a notice.
+    """
     weather = weather or {}
     events = events or []
     if now.tzinfo is None:
@@ -142,7 +146,16 @@ def render_bw_image(weather: Optional[Dict[str, Any]], events: Optional[List[Dic
     y = 295
     bottom = H - 60
     valid_events = [e for e in events if e.get('start') is not None and _clean(e.get('title'))]
-    if not valid_events:
+    if calendar_error:
+        draw.rectangle(_box(MARGIN, y, 420, 60), outline=BLACK, width=2)
+        if calendar_error == 'not_configured':
+            draw.text((W // 2, y + 26), "Kalender nicht eingerichtet", font=small_bold, fill=BLACK, anchor="ms")
+            draw.text((W // 2, y + 48), "Bitte im Webinterface einrichten", font=small, fill=BLACK, anchor="ms")
+        else:
+            attempt = datetime.fromtimestamp(ts, DISPLAY_TZ).strftime("%H:%M")
+            draw.text((W // 2, y + 26), "Kalender nicht erreichbar", font=small_bold, fill=BLACK, anchor="ms")
+            draw.text((W // 2, y + 48), f"Letzter Versuch {attempt}", font=small, fill=BLACK, anchor="ms")
+    elif not valid_events:
         draw.rectangle(_box(MARGIN, y, 420, 40), outline=BLACK)
         draw.text((W // 2, y + 25), "Keine Termine heute", font=small, fill=BLACK, anchor="ms")
     else:
@@ -263,7 +276,11 @@ def main(argv: List[str]) -> int:
     panel_path = out.with_name(out.stem + "-panel.png")
     panel.save(panel_path)
 
-    for path, image in ((out, full), (empty_path, empty), (panel_path, panel)):
+    error = render_bw_image(weather, [], now, calendar_error='unreachable')
+    error_path = out.with_name(out.stem + "_calendar_error.png")
+    error.save(error_path)
+
+    for path, image in ((out, full), (empty_path, empty), (panel_path, panel), (error_path, error)):
         print(f"✓ {path} ({image.size[0]}x{image.size[1]})")
     return 0
 

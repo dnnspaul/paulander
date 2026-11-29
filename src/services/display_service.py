@@ -13,7 +13,7 @@ import pytz
 import httpx
 from src.services.config_service import ConfigService
 from src.services.weather_service import WeatherService
-from src.services.calendar_service import CalendarService
+from src.services.calendar_service import CalendarService, CalendarError, CalendarNotConfigured
 from src.services.weather_translations import translate_weather_description, translate_ui_text
 from src.services.epd_hardware import get_panel, panel_status
 from src.services.bw_renderer import render_bw_image, to_panel_image
@@ -33,6 +33,7 @@ class DisplayService:
         # Data caching for B&W display
         self.cached_weather_data = None
         self.cached_calendar_data = None
+        self.calendar_error: Optional[str] = None  # None, 'unreachable' or 'not_configured'
         self.last_api_fetch = 0
         self.API_CACHE_DURATION = 1500  # 25 min: every :00/:30 run fetches fresh data
         
@@ -164,7 +165,8 @@ class DisplayService:
             else:
                 print("Using cached data (API cache still valid)")
 
-            portrait = render_bw_image(self.cached_weather_data, self.cached_calendar_data, datetime.now(pytz.UTC))
+            portrait = render_bw_image(self.cached_weather_data, self.cached_calendar_data, datetime.now(pytz.UTC),
+                                      calendar_error=self.calendar_error)
             self._save_png_atomic(portrait, BW_PREVIEW_FILE)
             print(f"✓ B&W image rendered ({portrait.size[0]}x{portrait.size[1]}) and saved as {BW_PREVIEW_FILE}")
 
@@ -227,7 +229,17 @@ class DisplayService:
             
             # Fetch calendar data
             print("Fetching calendar events...")
-            events = self.calendar_service.get_upcoming_events(days_ahead=3)
+            self.calendar_error = None
+            try:
+                events = self.calendar_service.get_upcoming_events(days_ahead=3)
+            except CalendarNotConfigured:
+                events = []
+                self.calendar_error = 'not_configured'
+                print("✗ Calendar not configured")
+            except CalendarError:
+                events = []
+                self.calendar_error = 'unreachable'
+                print("✗ Calendar not reachable")
             
             self.cached_calendar_data = []
             

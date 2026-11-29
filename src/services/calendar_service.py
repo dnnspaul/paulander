@@ -4,6 +4,14 @@ import pytz
 from typing import List, Dict, Any
 from src.services.config_service import ConfigService
 
+class CalendarError(Exception):
+    """The calendar could not be read (message never contains URLs or account names)"""
+
+
+class CalendarNotConfigured(CalendarError):
+    """No calendar credentials are configured"""
+
+
 class CalendarService:
     def __init__(self):
         self.config_service = ConfigService()
@@ -71,7 +79,14 @@ class CalendarService:
         return calendars
     
     def get_upcoming_events(self, days_ahead: int = 7) -> List[Dict[str, Any]]:
-        """Get upcoming events for the next N days from all calendars"""
+        """Get upcoming events for the next N days from all calendars.
+
+        Raises CalendarNotConfigured if no credentials are set and CalendarError if the
+        calendar cannot be read, so callers can tell a failure from an empty calendar.
+        """
+        if not self.config_service.get('apple_id') or not self.config_service.get('app_password'):
+            raise CalendarNotConfigured("calendar credentials are not configured")
+
         try:
             calendars = self._get_calendars()
             
@@ -81,6 +96,7 @@ class CalendarService:
             end_date = now + timedelta(days=days_ahead)
             
             event_list = []
+            failed_calendars = 0
             
             for calendar in calendars:
                 try:
@@ -92,6 +108,7 @@ class CalendarService:
                         expand=True
                     )
                 except Exception:
+                    failed_calendars += 1
                     continue
                 
                 for event in events:
@@ -102,14 +119,20 @@ class CalendarService:
                     except Exception:
                         continue
             
+            if failed_calendars == len(calendars):
+                raise CalendarError("every calendar search failed")
+            
             # Sort by start time
             event_list.sort(key=lambda x: x['start'])
             
             return event_list
             
         except Exception as e:
-            print(f"Error fetching calendar events: {e}")
-            return []
+            # Exception messages from the CalDAV client can contain the server URL or the
+            # account name, so only the exception type is logged and raised.
+            self.client = None  # force a fresh connection on the next try
+            print(f"Error fetching calendar events: {type(e).__name__}")
+            raise CalendarError(f"calendar unreachable ({type(e).__name__})") from None
     
     def _parse_event_ical(self, event) -> Dict[str, Any] | None:
         """Parse a calendar event using the icalendar library (caldav 2.0+)"""

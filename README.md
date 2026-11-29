@@ -154,4 +154,5 @@ sudo uv run python scripts/dual_display_test.py layout  # B/W layout with sample
 ```
 
 To look at the B/W layout without hardware: `uv run python -m src.services.bw_renderer`
-writes `bw_sample.png`, `bw_sample-empty.png` and `bw_sample-panel.png`.
+writes `bw_sample.png`, `bw_sample-empty.png`, `bw_sample-panel.png` and
+`bw_sample_calendar_error.png`.
