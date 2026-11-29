@@ -5,7 +5,7 @@ See docs/wiring.png for the pin map.
 
 Run on the Pi from the repo root, with the app stopped:
     sudo systemctl stop paulander
-    sudo /root/.local/bin/uv run python scripts/dual_display_test.py [color|bw|both|layout]
+    sudo uv run python scripts/dual_display_test.py [color|bw|both|layout]
 
 `layout` renders the real B/W layout with sample data through the app's Panel code
 (lock, BUSY timeout, retries) and is the orientation check (compare with

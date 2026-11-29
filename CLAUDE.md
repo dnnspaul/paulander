@@ -48,5 +48,5 @@ gets its own `EPDBus` (own gpiozero pins, own spidev device). Never import `wave
 makes sure only one display refreshes at a time. `FORCE_MOCK_DISPLAY=true` skips the hardware and only writes the PNGs.
 
 ### Color display
-The display is refreshed every 24 hours at 06:00 in the morning. For now use an example image or generate one, we will care about that later.
+The display is refreshed every 24 hours at 06:00 in the morning with an AI-generated image (Gemini, based on the weather and today's calendar events), dithered to the panel's six colors with Floyd-Steinberg.
 I added the git submodule `github.com/waveshareteam/e-Paper` to the project. It contains the examples and the library for the display. Use `epd_7in3e_test.py` as a starting point.

@@ -27,7 +27,6 @@ RESERVED = {35: "keep free"}  # SPI1 MISO, claimed by the overlay
 
 C_COLOR = (226, 120, 40)
 C_BW = (45, 110, 220)
-C_SHARED = (130, 60, 170)
 BG = (250, 250, 247)
 INK = (30, 30, 30)
 PCB = (34, 110, 64)
@@ -58,7 +57,7 @@ def font(size, bold=False):
 
 
 F_TITLE, F_SUB = font(40, True), font(22)
-F_PIN, F_NAME, F_TAG = font(17, True), font(16), font(15, True)
+F_PIN, F_NAME, F_TAG = font(17, True), font(16), font(14, True)
 F_TH, F_TD = font(22, True), font(21)
 
 
@@ -109,16 +108,16 @@ for col in range(20):
             ny = by0 - 25
             ctext((x, ny), name, F_NAME, ncol)
             ty = ny - 34
-            step = -30
+            step = -34
         else:
             ny = by1 + 25
             ctext((x, ny), name, F_NAME, ncol)
             ty = ny + 34
-            step = 30
+            step = 34
         if used:
             d.line((x, y - r if up else y + r, x, ny + (12 if up else -12)), fill=(255, 255, 255), width=2)
         for label, colr in tags.get(pin, []):
-            d.rounded_rectangle((x - 38, ty - 13, x + 38, ty + 13), 6, fill=colr)
+            d.rounded_rectangle((x - 37, ty - 13, x + 37, ty + 13), 6, fill=colr)
             ctext((x, ty), label, F_TAG, (255, 255, 255))
             ty += step
 

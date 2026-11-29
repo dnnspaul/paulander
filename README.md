@@ -115,6 +115,21 @@ cp .env.example .env
 uv run python run.py
 ```
 
+### Updating
+
+On a device that is already running:
+
+```bash
+sudo systemctl stop paulander      # use the name of your service
+rm -f uv.lock                      # an old, untracked uv.lock blocks the pull
+git pull
+uv sync --extra rpi
+sudo systemctl start paulander
+```
+
+`uv run` syncs the environment to the committed `uv.lock` on its own, so the locked
+versions are installed at the next start even without the manual `uv sync`.
+
 ## Configuration
 
 1. Open http://raspberrypi.local:5000/config in your browser
@@ -156,3 +171,4 @@ sudo uv run python scripts/dual_display_test.py layout  # B/W layout with sample
 To look at the B/W layout without hardware: `uv run python -m src.services.bw_renderer`
 writes `bw_sample.png`, `bw_sample-empty.png`, `bw_sample-panel.png` and
 `bw_sample_calendar_error.png`.
+The extra sample `bw_sample_icons.png` shows every weather icon once.
