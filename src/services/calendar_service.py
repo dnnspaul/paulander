@@ -1,6 +1,7 @@
 import threading
 import time
 import caldav
+import niquests  # caldav's HTTP client, see _get_client
 from datetime import datetime, date, timedelta
 import pytz
 from typing import List, Dict, Any, Optional
@@ -107,6 +108,13 @@ class CalendarService:
                 password=app_password,
                 timeout=30
             )
+            # caldav's default niquests session upgrades iCloud to HTTP/3 (QUIC) once the
+            # server advertises Alt-Svc h3. On the Pi's Wi-Fi the QUIC datagrams fail with
+            # OSError errno 90 (EMSGSIZE), surfacing as ConnectionError <- ProtocolError on
+            # roughly every other request, so the B/W panel kept showing "Kalender nicht
+            # erreichbar". Plain HTTP/2 over TCP worked on every attempt (2026-12-02).
+            client.session.close()
+            client.session = niquests.Session(disable_http3=True)
             return client
         except Exception as e:
             raise Exception(f"Failed to connect to iCloud calendar: {str(e)}")
